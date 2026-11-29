@@ -37,22 +37,26 @@ class SpecCatalogServiceTest {
     }
 
     @Test
-    @DisplayName("Loads all 4 RFC catalogs with exactly 550 unique requirements")
+    @DisplayName("Loads all 4 RFC keyword catalogs (550 unique requirements) plus any bundled implicit catalogs")
     void testCatalogsLoaded_Exactly550Requirements() {
         Map<String, SpecRequirement> reqs = service.getRequirements();
-        assertThat(reqs).hasSize(550);
-        assertThat(service.getTotalRequirementsCount()).isEqualTo(550);
+        long keywordCount = reqs.values().stream().filter(SpecRequirement::isKeyword).count();
+        long implicitCount = reqs.values().stream().filter(SpecRequirement::isImplicit).count();
+
+        assertThat(keywordCount).isEqualTo(550);
+        assertThat(reqs).hasSize((int) (keywordCount + implicitCount));
+        assertThat(service.getTotalRequirementsCount()).isEqualTo(reqs.size());
     }
 
     @Test
-    @DisplayName("Requirement distribution across the 4 RFC catalogs matches canonical counts")
+    @DisplayName("Keyword requirement distribution across the 4 RFC catalogs matches canonical counts")
     void testRfcCatalogDistribution() {
         Map<String, SpecRequirement> reqs = service.getRequirements();
 
-        long rfc7643Count = reqs.values().stream().filter(r -> "7643".equals(r.rfc())).count();
-        long rfc7644Count = reqs.values().stream().filter(r -> "7644".equals(r.rfc())).count();
-        long rfc9865Count = reqs.values().stream().filter(r -> "9865".equals(r.rfc())).count();
-        long rfc9967Count = reqs.values().stream().filter(r -> "9967".equals(r.rfc())).count();
+        long rfc7643Count = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(r -> "7643".equals(r.rfc())).count();
+        long rfc7644Count = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(r -> "7644".equals(r.rfc())).count();
+        long rfc9865Count = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(r -> "9865".equals(r.rfc())).count();
+        long rfc9967Count = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(r -> "9967".equals(r.rfc())).count();
 
         assertThat(rfc7643Count).isEqualTo(195);
         assertThat(rfc7644Count).isEqualTo(275);
@@ -65,16 +69,22 @@ class SpecCatalogServiceTest {
     void testNormativeLevelDistributionAndWeights() {
         Map<String, SpecRequirement> reqs = service.getRequirements();
 
-        long mustCount = reqs.values().stream().filter(SpecRequirement::isMust).count();
-        long shouldCount = reqs.values().stream().filter(SpecRequirement::isShould).count();
-        long mayOrOptCount = reqs.values().stream().filter(SpecRequirement::isMayOrOptional).count();
+        long keywordMustCount = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(SpecRequirement::isMust).count();
+        long keywordShouldCount = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(SpecRequirement::isShould).count();
+        long keywordMayOrOptCount = reqs.values().stream().filter(SpecRequirement::isKeyword).filter(SpecRequirement::isMayOrOptional).count();
 
-        assertThat(mustCount).isEqualTo(300);
-        assertThat(shouldCount).isEqualTo(72);
-        assertThat(mayOrOptCount).isEqualTo(178);
+        assertThat(keywordMustCount).isEqualTo(300);
+        assertThat(keywordShouldCount).isEqualTo(72);
+        assertThat(keywordMayOrOptCount).isEqualTo(178);
 
+        int keywordWeight = reqs.values().stream().filter(SpecRequirement::isKeyword).mapToInt(SpecRequirement::getWeight).sum();
+        assertThat(keywordWeight).isEqualTo(300 * 3 + 72 * 2 + 178 * 1); // 900 + 144 + 178 = 1222
+
+        long totalMustCount = reqs.values().stream().filter(SpecRequirement::isMust).count();
+        long totalShouldCount = reqs.values().stream().filter(SpecRequirement::isShould).count();
+        long totalMayOrOptCount = reqs.values().stream().filter(SpecRequirement::isMayOrOptional).count();
         int totalWeight = reqs.values().stream().mapToInt(SpecRequirement::getWeight).sum();
-        assertThat(totalWeight).isEqualTo(300 * 3 + 72 * 2 + 178 * 1); // 900 + 144 + 178 = 1222
+        assertThat(totalWeight).isEqualTo((int) (totalMustCount * 3 + totalShouldCount * 2 + totalMayOrOptCount * 1));
     }
 
     @Test
