@@ -225,14 +225,17 @@ public class ComplianceScoreService {
             boolean isOptionalDisposition = "optional".equalsIgnoreCase(req.disposition());
             boolean isOptionalReq = isOptionalDisposition || req.isMayOrOptional();
             boolean capExecuted = isCore ? hasAnyCoreExecuted : activeCapabilities.contains(cap);
-            boolean isAbortedMaySubfeature = capExecuted && executedTestsForReq == 0 && abortedTestsForReq > 0 && req.isMayOrOptional();
+            // Any disposition: "optional" (or MAY/OPTIONAL-level) requirement that cleanly aborts
+            // during an active capability run (core or optional capability) is excluded from the
+            // active denominator rather than penalizing compliant servers.
+            boolean isAbortedOptionalSubfeature = capExecuted && executedTestsForReq == 0 && abortedTestsForReq > 0 && isOptionalReq;
 
             boolean inActiveScope = false;
             double earned = 0.0;
             int w = req.getWeight();
             String status;
 
-            if (!capActive || (isNaDisposition && executedTestsForReq == 0) || isAbortedMaySubfeature) {
+            if (!capActive || (isNaDisposition && executedTestsForReq == 0) || isAbortedOptionalSubfeature) {
                 status = "EXCLUDED_CAPABILITY";
                 excludedCount++;
             } else if (!hasAnyExecuted) {
@@ -524,18 +527,28 @@ public class ComplianceScoreService {
     private Map<String, RfcSectionSummary> computeRfcSummaries(List<RequirementTraceResult> traceResults) {
         Map<String, List<RequirementTraceResult>> byRfc = new LinkedHashMap<>();
         for (RequirementTraceResult r : traceResults) {
-            byRfc.computeIfAbsent(r.rfc(), k -> new ArrayList<>()).add(r);
+            String key = r.rfc() != null ? r.rfc().trim() : "";
+            if ("none".equalsIgnoreCase(key)) {
+                key = "none";
+            }
+            byRfc.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
         }
 
         Map<String, String> titles = Map.of(
                 "7643", "RFC 7643: Core Schemas",
                 "7644", "RFC 7644: Protocol",
                 "9865", "RFC 9865: Cursor Pagination",
-                "9967", "RFC 9967: Asynchronous Operations"
+                "9967", "RFC 9967: Asynchronous Operations",
+                "none", "Implicit"
         );
 
+        List<String> orderedKeys = new ArrayList<>(List.of("7643", "7644", "9865", "9967"));
+        if (byRfc.containsKey("none")) {
+            orderedKeys.add("none");
+        }
+
         Map<String, RfcSectionSummary> summaries = new LinkedHashMap<>();
-        for (String rfc : List.of("7643", "7644", "9865", "9967")) {
+        for (String rfc : orderedKeys) {
             List<RequirementTraceResult> list = byRfc.getOrDefault(rfc, Collections.emptyList());
             int total = list.size();
             int active = 0;

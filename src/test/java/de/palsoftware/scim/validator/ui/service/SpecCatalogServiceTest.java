@@ -6,10 +6,14 @@ import de.palsoftware.scim.validator.ui.model.spec.TestSpecMapping;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
 
+import java.io.FileNotFoundException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -288,5 +292,180 @@ class SpecCatalogServiceTest {
                 "REQ-3", null, null, "Title", "MUST", 3, "core", false, 0, 0, 0, 0, 0, 0.0, "UNTESTED", List.of());
         assertThat(traceNullRfc.rfcUrl()).isNull();
         assertThat(traceNullRfc.rfcLabel()).isEmpty();
+
+        // rfc == "none" (case-insensitive) returns null for rfcUrl() and "Implicit" for rfcLabel()
+        for (String noneValue : List.of("none", "NONE", " None ")) {
+            SpecRequirement implicitReq = new SpecRequirement(
+                    "IMP-general-123456", noneValue, "", "", "MUST", "", "Implicit behavior",
+                    "general", "core", "tested", "implicit", "Expected by interoperable SCIM clients");
+            assertThat(implicitReq.rfcUrl()).as("rfcUrl for %s", noneValue).isNull();
+            assertThat(implicitReq.rfcLabel()).as("rfcLabel for %s", noneValue).isEqualTo("Implicit");
+            assertThat(implicitReq.isImplicit()).isTrue();
+            assertThat(implicitReq.isKeyword()).isFalse();
+
+            RequirementTraceResult implicitTrace = new RequirementTraceResult(
+                    "IMP-general-123456", noneValue, "", "Implicit behavior", "MUST", 3, "core",
+                    true, 1, 1, 1, 0, 0, 3.0, "COMPLIANT", List.of("IMP-general-123456"));
+            assertThat(implicitTrace.rfcUrl()).as("trace rfcUrl for %s", noneValue).isNull();
+            assertThat(implicitTrace.rfcLabel()).as("trace rfcLabel for %s", noneValue).isEqualTo("Implicit");
+        }
+    }
+
+    private static Resource namedYamlResource(String filename, String yamlContent) {
+        return new ByteArrayResource(yamlContent.getBytes(StandardCharsets.UTF_8)) {
+            @Override
+            public String getFilename() {
+                return filename;
+            }
+
+            @Override
+            public String getDescription() {
+                return "synthetic implicit catalog [" + filename + "]";
+            }
+        };
+    }
+
+    private static ResourcePatternResolver delegatingResolverWithImplicit(Resource... implicitResources) throws Exception {
+        PathMatchingResourcePatternResolver real = new PathMatchingResourcePatternResolver();
+        ResourcePatternResolver mockResolver = mock(ResourcePatternResolver.class);
+        when(mockResolver.getResource(anyString())).thenAnswer(inv -> real.getResource(inv.getArgument(0)));
+        when(mockResolver.getResources(anyString())).thenAnswer(inv -> {
+            String pattern = inv.getArgument(0);
+            if (SpecCatalogService.IMPLICIT_CATALOG_PATTERN.equals(pattern)) {
+                return implicitResources;
+            }
+            return real.getResources(pattern);
+        });
+        return mockResolver;
+    }
+
+    @Test
+    @DisplayName("Synthetic implicit catalogs load both RFC-traced and rfc:none entries sorted deterministically by filename")
+    void testImplicitCatalogLoading_RfcTracedAndNoneWithRationaleAndDeterministicOrder() throws Exception {
+        String yamlB = """
+                - id: IMP-general-123456
+                  rfc: none
+                  section: ""
+                  subject: ""
+                  level: MUST
+                  quote: ""
+                  summary: Servers handle repeated identical GET requests idempotently.
+                  area: general
+                  capability: core
+                  disposition: tested
+                  rationale: HTTP GET semantics and client polling require idempotent reads.
+                """;
+        String yamlA = """
+                - id: RFC7643-2.2-imp-abcdef
+                  rfc: "7643"
+                  section: "2.2"
+                  subject: "id"
+                  level: MUST
+                  quote: "A unique identifier for a SCIM resource as defined by the service provider."
+                  summary: Every created resource carries a non-empty provider-assigned id.
+                  area: schema-conformance
+                  capability: core
+                  disposition: tested
+                  kind: IMPLICIT
+                  rationale: Implied by RFC 7643 section 2.2 attribute definition prose.
+                """;
+
+        // Deliberately supply b-requirements.yaml before a-requirements.yaml to verify deterministic sorting
+        ResourcePatternResolver resolver = delegatingResolverWithImplicit(
+                namedYamlResource("b-requirements.yaml", yamlB),
+                namedYamlResource("a-requirements.yaml", yamlA)
+        );
+
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        customService.init();
+
+        assertThat(customService.getTotalRequirementsCount()).isEqualTo(552);
+
+        SpecRequirement rfcTraced = customService.getRequirement("RFC7643-2.2-imp-abcdef").orElseThrow();
+        assertThat(rfcTraced.kind()).isEqualTo("implicit");
+        assertThat(rfcTraced.isImplicit()).isTrue();
+        assertThat(rfcTraced.isKeyword()).isFalse();
+        assertThat(rfcTraced.rationale()).contains("RFC 7643 section 2.2");
+        assertThat(rfcTraced.rfcUrl()).isEqualTo("https://www.rfc-editor.org/rfc/rfc7643#section-2.2");
+        assertThat(rfcTraced.rfcLabel()).isEqualTo("RFC 7643 §2.2");
+
+        SpecRequirement nonRfc = customService.getRequirement("IMP-general-123456").orElseThrow();
+        assertThat(nonRfc.kind()).isEqualTo("implicit");
+        assertThat(nonRfc.isImplicit()).isTrue();
+        assertThat(nonRfc.isKeyword()).isFalse();
+        assertThat(nonRfc.rationale()).contains("idempotent reads");
+        assertThat(nonRfc.rfcUrl()).isNull();
+        assertThat(nonRfc.rfcLabel()).isEqualTo("Implicit");
+
+        // Keyword catalog entries default to kind = "keyword" with empty rationale
+        SpecRequirement keywordReq = customService.getRequirement("RFC7643-4.2-36465a").orElseThrow();
+        assertThat(keywordReq.kind()).isEqualTo("keyword");
+        assertThat(keywordReq.isKeyword()).isTrue();
+        assertThat(keywordReq.isImplicit()).isFalse();
+        assertThat(keywordReq.rationale()).isEmpty();
+
+        // Deterministic filename sorting: a-requirements.yaml entry precedes b-requirements.yaml entry
+        List<String> keys = new ArrayList<>(customService.getRequirements().keySet());
+        assertThat(keys.indexOf("RFC7643-2.2-imp-abcdef")).isLessThan(keys.indexOf("IMP-general-123456"));
+    }
+
+    @Test
+    @DisplayName("Zero implicit catalog files (empty array or missing directory) succeeds cleanly")
+    void testImplicitCatalogLoading_ZeroFilesSucceedsCleanly() throws Exception {
+        SpecCatalogService emptyArrayService = new SpecCatalogService(delegatingResolverWithImplicit());
+        emptyArrayService.init();
+        assertThat(emptyArrayService.getTotalRequirementsCount()).isEqualTo(550);
+
+        PathMatchingResourcePatternResolver real = new PathMatchingResourcePatternResolver();
+        ResourcePatternResolver missingDirResolver = mock(ResourcePatternResolver.class);
+        when(missingDirResolver.getResource(anyString())).thenAnswer(inv -> real.getResource(inv.getArgument(0)));
+        when(missingDirResolver.getResources(anyString())).thenAnswer(inv -> {
+            String pattern = inv.getArgument(0);
+            if (SpecCatalogService.IMPLICIT_CATALOG_PATTERN.equals(pattern)) {
+                throw new FileNotFoundException("spec/implicit directory not present in older validator jar");
+            }
+            return real.getResources(pattern);
+        });
+
+        SpecCatalogService missingDirService = new SpecCatalogService(missingDirResolver);
+        missingDirService.init();
+        assertThat(missingDirService.getTotalRequirementsCount()).isEqualTo(550);
+    }
+
+    @Test
+    @DisplayName("Duplicate requirement ID across keyword and implicit catalogs throws IllegalStateException")
+    void testImplicitCatalogLoading_DuplicateIdThrowsIllegalStateException() throws Exception {
+        String duplicateWithKeyword = """
+                - id: RFC7643-4.2-36465a
+                  rfc: "7643"
+                  section: "4.2"
+                  subject: "displayName"
+                  level: MUST
+                  quote: "Duplicate"
+                  summary: Duplicate of an existing keyword requirement ID.
+                  area: user-group-schemas
+                  capability: core
+                  disposition: tested
+                  rationale: Should be rejected.
+                """;
+        ResourcePatternResolver resolver = delegatingResolverWithImplicit(
+                namedYamlResource("dup-requirements.yaml", duplicateWithKeyword)
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Duplicate requirement ID")
+                .hasMessageContaining("RFC7643-4.2-36465a");
+    }
+
+    @Test
+    @DisplayName("TEST_ID_PATTERN and extractTestId match both RFC-traced and IMP-prefixed implicit IDs")
+    void testImplicitIdsMatchTestIdPatterns() {
+        for (String id : List.of("RFC7643-2.2-imp-abcdef", "IMP-general-123456")) {
+            assertThat(id).matches(SpecCatalogService.RAW_TEST_ID_SYNTAX);
+            assertThat(SpecCatalogService.TEST_ID_PATTERN.matcher(id + ": Implicit requirement check").find()).isTrue();
+            assertThat(ComplianceScoreService.extractTestId(id)).isEqualTo(id);
+            assertThat(ComplianceScoreService.extractTestId(id + ": Implicit requirement check")).isEqualTo(id);
+        }
     }
 }

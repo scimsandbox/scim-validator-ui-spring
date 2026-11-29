@@ -428,6 +428,86 @@ public class ComplianceScoreServiceChallengerTest {
             assertThat(sortCap.get().failedTests()).isEqualTo(sortTestIds.size());
             assertThat(sortCap.get().passedTests()).isEqualTo(0);
         }
+
+        @Test
+        @DisplayName("Active core & capability runs exclude aborted disposition=optional MUSTs while keeping aborted disposition=tested MUSTs in denominator")
+        void testAbortedOptionalVsTestedMustInActiveRuns() {
+            SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+            SpecRequirement corePass = new SpecRequirement(
+                    "RFC7644-3.1-pass", "7644", "3.1", "", "MUST", "Core pass", "", "core", "tested");
+            SpecRequirement coreOptAbort = new SpecRequirement(
+                    "RFC7644-2-opt", "7644", "2", "", "MUST", "Core optional abort", "", "core", "optional");
+            SpecRequirement filterPass = new SpecRequirement(
+                    "RFC7644-3.4.2.2-pass", "7644", "3.4.2.2", "", "MUST", "Filter pass", "", "filter", "optional");
+            SpecRequirement filterOptAbort = new SpecRequirement(
+                    "RFC7644-3.4.2.2-opt", "7644", "3.4.2.2", "", "MUST", "Filter optional sub-feature abort", "", "filter", "optional");
+            SpecRequirement coreTestedAbort = new SpecRequirement(
+                    "RFC7644-3.1-tested-abort", "7644", "3.1", "", "MUST", "Core tested abort", "", "core", "tested");
+
+            // Scenario A: only disposition="optional" MUSTs abort during active core + active filter -> 100%
+            Map<String, SpecRequirement> optOnlyMap = new LinkedHashMap<>();
+            optOnlyMap.put(corePass.id(), corePass);
+            optOnlyMap.put(coreOptAbort.id(), coreOptAbort);
+            optOnlyMap.put(filterPass.id(), filterPass);
+            optOnlyMap.put(filterOptAbort.id(), filterOptAbort);
+
+            when(mockCatalog.getRequirements()).thenReturn(optOnlyMap);
+            optOnlyMap.forEach((id, r) -> {
+                when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r));
+                when(mockCatalog.getTestsForRequirement(id)).thenReturn(List.of("T_" + id));
+                when(mockCatalog.getTestMapping("T_" + id)).thenReturn(Optional.of(new TestSpecMapping(
+                        "T_" + id, "T_" + id + ": desc", "Spec", 1, List.of(r.capability()), List.of(id))));
+            });
+            for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+                if ("filter".equals(cap)) {
+                    when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_" + filterPass.id(), "T_" + filterOptAbort.id()));
+                } else {
+                    when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+                }
+            }
+
+            ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+            ComplianceScorecardView cardOptOnly = customService.computeScorecard(createRun("PASSED"), List.of(
+                    createTestResult("T_" + corePass.id(), "T_" + corePass.id(), "SUCCESS"),
+                    createTestResult("T_" + coreOptAbort.id(), "T_" + coreOptAbort.id(), "ABORTED"),
+                    createTestResult("T_" + filterPass.id(), "T_" + filterPass.id(), "SUCCESS"),
+                    createTestResult("T_" + filterOptAbort.id(), "T_" + filterOptAbort.id(), "ABORTED")
+            ), Collections.emptyList());
+
+            assertThat(cardOptOnly.coreScore()).isEqualTo(100);
+            assertThat(cardOptOnly.excludedRequirementsCount()).isEqualTo(2);
+            assertThat(cardOptOnly.untestedRequirementsCount()).isZero();
+            Map<String, RequirementTraceResult> optById = new HashMap<>();
+            cardOptOnly.requirementMatrix().forEach(r -> optById.put(r.id(), r));
+            assertThat(optById.get(coreOptAbort.id()).status()).isEqualTo("EXCLUDED_CAPABILITY");
+            assertThat(optById.get(filterOptAbort.id()).status()).isEqualTo("EXCLUDED_CAPABILITY");
+
+            // Scenario B: adding an aborted disposition="tested" core MUST keeps it in denominator and lowers score
+            Map<String, SpecRequirement> withTestedAbort = new LinkedHashMap<>(optOnlyMap);
+            withTestedAbort.put(coreTestedAbort.id(), coreTestedAbort);
+            when(mockCatalog.getRequirements()).thenReturn(withTestedAbort);
+            when(mockCatalog.getRequirement(coreTestedAbort.id())).thenReturn(Optional.of(coreTestedAbort));
+            when(mockCatalog.getTestsForRequirement(coreTestedAbort.id())).thenReturn(List.of("T_" + coreTestedAbort.id()));
+            when(mockCatalog.getTestMapping("T_" + coreTestedAbort.id())).thenReturn(Optional.of(new TestSpecMapping(
+                    "T_" + coreTestedAbort.id(), "T_" + coreTestedAbort.id() + ": desc", "Spec", 1, List.of("core"), List.of(coreTestedAbort.id()))));
+
+            ComplianceScorecardView cardWithTestedAbort = customService.computeScorecard(createRun("PARTIAL"), List.of(
+                    createTestResult("T_" + corePass.id(), "T_" + corePass.id(), "SUCCESS"),
+                    createTestResult("T_" + coreOptAbort.id(), "T_" + coreOptAbort.id(), "ABORTED"),
+                    createTestResult("T_" + filterPass.id(), "T_" + filterPass.id(), "SUCCESS"),
+                    createTestResult("T_" + filterOptAbort.id(), "T_" + filterOptAbort.id(), "ABORTED"),
+                    createTestResult("T_" + coreTestedAbort.id(), "T_" + coreTestedAbort.id(), "ABORTED")
+            ), Collections.emptyList());
+
+            // 2 passing MUSTs (6 pts) / 3 active MUSTs (9 pts) = 67%
+            assertThat(cardWithTestedAbort.coreScore()).isEqualTo(67);
+            assertThat(cardWithTestedAbort.excludedRequirementsCount()).isEqualTo(2);
+            assertThat(cardWithTestedAbort.untestedRequirementsCount()).isEqualTo(1);
+            RequirementTraceResult testedAbortTrace = cardWithTestedAbort.requirementMatrix().stream()
+                    .filter(r -> coreTestedAbort.id().equals(r.id())).findFirst().orElseThrow();
+            assertThat(testedAbortTrace.status()).isEqualTo("UNTESTED");
+            assertThat(testedAbortTrace.inActiveScope()).isTrue();
+        }
     }
 
     // =========================================================================
@@ -638,7 +718,10 @@ public class ComplianceScoreServiceChallengerTest {
                 "'ASY_01b', 'ASY_01b'",
                 "'RFC7643-2.3.6-1a2b3c: Display label', 'RFC7643-2.3.6-1a2b3c'",
                 "'RFC9865-2-351699', 'RFC9865-2-351699'",
-                "'RFC7644-3.4.2.1-0f0f0f: Label: with colon', 'RFC7644-3.4.2.1-0f0f0f'"
+                "'RFC7644-3.4.2.1-0f0f0f: Label: with colon', 'RFC7644-3.4.2.1-0f0f0f'",
+                "'RFC7643-2.2-imp-abcdef: Implicit RFC-traced check', 'RFC7643-2.2-imp-abcdef'",
+                "'IMP-general-123456: Implicit non-RFC check', 'IMP-general-123456'",
+                "'IMP-general-123456', 'IMP-general-123456'"
         })
         void testValidIdExtraction(String text, String expectedId) {
             assertThat(ComplianceScoreService.extractTestId(text)).isEqualTo(expectedId);
