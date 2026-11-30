@@ -38,7 +38,7 @@
         <jackson.version>2.23.0</jackson.version>
         <log4j2.version>2.26.1</log4j2.version>
         <tomcat.version>10.1.62</tomcat.version>
-        <postgresql.version>42.7.14</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <commons-compress.version>1.28.0</commons-compress.version>
         <commons-codec.version>1.23.0</commons-codec.version>
         <groovy.version>4.0.31</groovy.version>
