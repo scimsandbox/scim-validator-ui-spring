@@ -12,6 +12,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
 
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +45,9 @@ class SpecCatalogServiceTest {
         long implicitCount = reqs.values().stream().filter(SpecRequirement::isImplicit).count();
 
         assertThat(keywordCount).isEqualTo(550);
-        assertThat(reqs).hasSize((int) (keywordCount + implicitCount));
-        assertThat(service.getTotalRequirementsCount()).isEqualTo(reqs.size());
+        assertThat(implicitCount).isEqualTo(19);
+        assertThat(reqs).hasSize(569);
+        assertThat(service.getTotalRequirementsCount()).isEqualTo(569);
     }
 
     @Test
@@ -477,5 +479,123 @@ class SpecCatalogServiceTest {
             assertThat(ComplianceScoreService.extractTestId(id)).isEqualTo(id);
             assertThat(ComplianceScoreService.extractTestId(id + ": Implicit requirement check")).isEqualTo(id);
         }
+    }
+
+    private static ResourcePatternResolver resolverOverridingCanonical(String targetLocation, Resource override) throws Exception {
+        PathMatchingResourcePatternResolver real = new PathMatchingResourcePatternResolver();
+        ResourcePatternResolver mockResolver = mock(ResourcePatternResolver.class);
+        when(mockResolver.getResource(anyString())).thenAnswer(inv -> {
+            String loc = inv.getArgument(0);
+            return targetLocation.equals(loc) ? override : real.getResource(loc);
+        });
+        when(mockResolver.getResources(anyString())).thenAnswer(inv -> real.getResources(inv.getArgument(0)));
+        return mockResolver;
+    }
+
+    @Test
+    @DisplayName("Empty canonical catalog throws IllegalStateException")
+    void testCanonicalCatalogLoading_EmptyThrowsIllegalStateException() throws Exception {
+        ResourcePatternResolver resolver = resolverOverridingCanonical(
+                "classpath:spec/rfc7643-requirements.yaml",
+                namedYamlResource("rfc7643-requirements.yaml", "[]\n")
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("empty or malformed");
+    }
+
+    @Test
+    @DisplayName("Duplicate requirement ID within a canonical catalog throws IllegalStateException")
+    void testCanonicalCatalogLoading_DuplicateIdThrowsIllegalStateException() throws Exception {
+        String dupYaml = """
+                - id: RFC7643-1-aaaaaa
+                  rfc: "7643"
+                  section: "1"
+                  subject: "dup"
+                  level: MUST
+                  quote: "First"
+                  summary: First entry
+                  area: general
+                  capability: core
+                  disposition: tested
+                - id: RFC7643-1-aaaaaa
+                  rfc: "7643"
+                  section: "1"
+                  subject: "dup"
+                  level: MUST
+                  quote: "Second"
+                  summary: Second entry
+                  area: general
+                  capability: core
+                  disposition: tested
+                """;
+        ResourcePatternResolver resolver = resolverOverridingCanonical(
+                "classpath:spec/rfc7643-requirements.yaml",
+                namedYamlResource("rfc7643-requirements.yaml", dupYaml)
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Duplicate requirement ID")
+                .hasMessageContaining("RFC7643-1-aaaaaa");
+    }
+
+    @Test
+    @DisplayName("Malformed YAML in canonical catalog wraps error in IllegalStateException")
+    void testCanonicalCatalogLoading_MalformedYamlThrowsIllegalStateException() throws Exception {
+        ResourcePatternResolver resolver = resolverOverridingCanonical(
+                "classpath:spec/rfc7643-requirements.yaml",
+                namedYamlResource("rfc7643-requirements.yaml", ": [invalid: yaml\n")
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Could not load catalog");
+    }
+
+    @Test
+    @DisplayName("Non-FileNotFound IOException during implicit catalog discovery throws IllegalStateException")
+    void testImplicitCatalogLoading_DiscoveryIOExceptionThrowsIllegalStateException() throws Exception {
+        PathMatchingResourcePatternResolver real = new PathMatchingResourcePatternResolver();
+        ResourcePatternResolver failingResolver = mock(ResourcePatternResolver.class);
+        when(failingResolver.getResource(anyString())).thenAnswer(inv -> real.getResource(inv.getArgument(0)));
+        when(failingResolver.getResources(anyString())).thenAnswer(inv -> {
+            String pattern = inv.getArgument(0);
+            if (SpecCatalogService.IMPLICIT_CATALOG_PATTERN.equals(pattern)) {
+                throw new IOException("simulated classpath scan failure");
+            }
+            return real.getResources(pattern);
+        });
+
+        SpecCatalogService customService = new SpecCatalogService(failingResolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Could not discover implicit catalogs");
+    }
+
+    @Test
+    @DisplayName("Empty implicit catalog file is skipped cleanly without failing startup")
+    void testImplicitCatalogLoading_EmptyFileIsSkipped() throws Exception {
+        ResourcePatternResolver resolver = delegatingResolverWithImplicit(
+                namedYamlResource("empty-list-requirements.yaml", "[]\n"),
+                namedYamlResource("blank-requirements.yaml", "\n")
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        customService.init();
+        assertThat(customService.getTotalRequirementsCount()).isEqualTo(550);
+    }
+
+    @Test
+    @DisplayName("Malformed YAML in implicit catalog wraps error in IllegalStateException")
+    void testImplicitCatalogLoading_MalformedYamlThrowsIllegalStateException() throws Exception {
+        ResourcePatternResolver resolver = delegatingResolverWithImplicit(
+                namedYamlResource("broken-requirements.yaml", ": [invalid: yaml\n")
+        );
+        SpecCatalogService customService = new SpecCatalogService(resolver);
+        assertThatThrownBy(customService::init)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Could not load implicit catalog")
+                .hasMessageContaining("broken-requirements.yaml");
     }
 }
