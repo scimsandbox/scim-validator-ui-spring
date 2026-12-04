@@ -268,6 +268,83 @@ class ValidationControllerTemplateTest {
         }
 
         @Test
+        void detailRendersImplicitNoneRequirementsWithoutBrokenRfcLinksOrRfcNoneLabels() throws Exception {
+                UUID runId = UUID.randomUUID();
+                ValidationRun runEntity = new ValidationRun();
+                runEntity.setName("Implicit Requirement Rendering Run");
+                runEntity.setStatus("PASSED");
+
+                when(validationRunService.getRun(eq(runId), anyString(), anyBoolean()))
+                                .thenReturn(new ValidationRunView(
+                                                runId,
+                                                "Implicit Requirement Rendering Run",
+                                                "https://example.test/scim/v2",
+                                                OffsetDateTime.parse("2026-03-14T12:00:00Z"),
+                                                "PASSED",
+                                                "user@example.com",
+                                                2,
+                                                2,
+                                                0));
+                when(validationRunService.getTestResults(eq(runId), anyString(), anyBoolean())).thenReturn(List.of());
+                when(validationRunService.getRunEntity(eq(runId), anyString(), anyBoolean())).thenReturn(runEntity);
+                when(validationRunService.getRawTestResults(eq(runId))).thenReturn(List.of());
+                when(validationRunService.getRawExchanges(eq(runId))).thenReturn(List.of());
+
+                RequirementTraceResult rfcTrace = new RequirementTraceResult(
+                                "RFC7644-4-R1", "7644", "4", "ServiceProviderConfig returns 200", "MUST", 3, "core",
+                                true, 1, 1, 1, 0, 0, 3.0, "COMPLIANT", List.of("RFC7644-4-R1"));
+                RequirementTraceResult implicitTrace = new RequirementTraceResult(
+                                "IMP-general-123456", "none", "", "Repeated GET requests are idempotent", "", "SHOULD", 2, "core",
+                                true, 1, 1, 1, 0, 0, 2.0, "COMPLIANT", List.of("IMP-general-123456"));
+                NormativeBreakdown mustBreakdown = new NormativeBreakdown("MUST", 3, 1, 1, 0, 0, 3.0, 3.0, 100);
+                NormativeBreakdown shouldBreakdown = new NormativeBreakdown("SHOULD", 2, 1, 1, 0, 0, 2.0, 2.0, 100);
+                NormativeBreakdown mayBreakdown = new NormativeBreakdown("MAY", 1, 0, 0, 0, 0, 0.0, 0.0, 100);
+                java.util.Map<String, de.palsoftware.scim.validator.ui.model.spec.RfcSectionSummary> summaries = new java.util.LinkedHashMap<>();
+                summaries.put("7644", new de.palsoftware.scim.validator.ui.model.spec.RfcSectionSummary("7644", "RFC 7644: Protocol", 1, 1, 1, 3.0, 3.0, 100));
+                summaries.put("none", new de.palsoftware.scim.validator.ui.model.spec.RfcSectionSummary("none", "Implicit", 1, 1, 1, 2.0, 2.0, 100));
+
+                ComplianceScorecardView scorecard = new ComplianceScorecardView(
+                                runId,
+                                "Implicit Requirement Rendering Run",
+                                "https://example.test/scim/v2",
+                                OffsetDateTime.parse("2026-03-14T12:00:00Z"),
+                                "PASSED",
+                                100,
+                                ColourGradient.EMERALD,
+                                true,
+                                null,
+                                mustBreakdown,
+                                shouldBreakdown,
+                                mayBreakdown,
+                                List.of(),
+                                0,
+                                0,
+                                10,
+                                2,
+                                2,
+                                0,
+                                0,
+                                summaries,
+                                List.of(rfcTrace, implicitTrace));
+                when(complianceScoreService.computeScorecard(eq(runEntity), eq(List.of()), eq(List.of())))
+                                .thenReturn(scorecard);
+
+                String html = mockMvc.perform(get("/validator-ui/runs/{runId}", runId)
+                                .contextPath("/validator-ui")
+                                .requestAttr("_csrf", CSRF_TOKEN)
+                                .principal(new TestingAuthenticationToken("user@example.com", "n/a")))
+                                .andExpect(status().isOk())
+                                .andReturn().getResponse().getContentAsString();
+
+                org.assertj.core.api.Assertions.assertThat(html)
+                                .contains("IMP-general-123456")
+                                .contains("<span>Implicit</span>")
+                                .contains("filterMatrixByRfc('none', this)")
+                                .doesNotContain("rfcnone")
+                                .doesNotContain("RFC none");
+        }
+
+        @Test
         void detailHidesScorecardAndMatrixForLegacyRunsWithoutActiveRequirements() throws Exception {
                 UUID runId = UUID.randomUUID();
                 ValidationRun runEntity = new ValidationRun();

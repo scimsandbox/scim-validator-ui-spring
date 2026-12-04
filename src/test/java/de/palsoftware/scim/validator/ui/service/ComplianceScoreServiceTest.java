@@ -633,13 +633,13 @@ class ComplianceScoreServiceTest {
         ValidationRun run = createSampleRun("PASSED");
 
         // Custom catalog: when search is active (SRH_01 passes) and filter is inactive (FLT_17 and FLT_38 abort,
-        // both requiring ["filter", "search"]), RFC7644-3.4.3-R1 (capability: "search", mapped only to FLT_17 and FLT_38)
-        // becomes EXCLUDED_CAPABILITY and NOT UNTESTED.
+        // both requiring ["filter", "search"]), RFC7644-3.4.3-R1 (capability: "search", disposition: "tested",
+        // mapped only to FLT_17 and FLT_38) becomes EXCLUDED_CAPABILITY and NOT UNTESTED.
         SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
         SpecRequirement rfc343R1 = new SpecRequirement(
-                "RFC7644-3.4.3-R1", "7644", "3.4.3", "", "MUST", "POST /.search query", "", "search", "optional");
+                "RFC7644-3.4.3-R1", "7644", "3.4.3", "", "MUST", "POST /.search query", "", "search", "tested");
         SpecRequirement searchOther = new SpecRequirement(
-                "RFC7644-3.4.3-R2", "7644", "3.4.3", "", "MUST", "POST /.search other", "", "search", "optional");
+                "RFC7644-3.4.3-R2", "7644", "3.4.3", "", "MUST", "POST /.search other", "", "search", "tested");
         when(mockCatalog.getRequirements()).thenReturn(Map.of(
                 "RFC7644-3.4.3-R1", rfc343R1,
                 "RFC7644-3.4.3-R2", searchOther
@@ -1149,6 +1149,216 @@ class ComplianceScoreServiceTest {
         assertThat(trace.status()).isEqualTo("COMPLIANT");
         assertThat(trace.earnedWeight()).isEqualTo(3.0);
         assertThat(scorecard.coreScore()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("Active run: core MUST with disposition=optional cleanly aborting is EXCLUDED_CAPABILITY and score stays 100%")
+    void testAbortedCoreMustWithOptionalDisposition_ExcludedAndScoreStays100() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement coreMandatory = new SpecRequirement(
+                "RFC7644-3.1-core", "7644", "3.1", "", "MUST", "Core mandatory", "", "core", "tested");
+        SpecRequirement coreOptionalMust = new SpecRequirement(
+                "RFC7644-2-tls", "7644", "2", "", "MUST", "TLS check skipped on localhost", "", "core", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(coreMandatory.id(), coreMandatory);
+        reqMap.put(coreOptionalMust.id(), coreOptionalMust);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        when(mockCatalog.getRequirement(coreMandatory.id())).thenReturn(Optional.of(coreMandatory));
+        when(mockCatalog.getRequirement(coreOptionalMust.id())).thenReturn(Optional.of(coreOptionalMust));
+        when(mockCatalog.getTestsForRequirement(coreMandatory.id())).thenReturn(List.of("T_CORE_1"));
+        when(mockCatalog.getTestsForRequirement(coreOptionalMust.id())).thenReturn(List.of("T_CORE_TLS"));
+        when(mockCatalog.getTestMapping("T_CORE_1")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_CORE_1", "T_CORE_1: Core mandatory", "Spec", 1, List.of("core"), List.of(coreMandatory.id()))));
+        when(mockCatalog.getTestMapping("T_CORE_TLS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_CORE_TLS", "T_CORE_TLS: Core optional TLS", "Spec", 2, List.of("core"), List.of(coreOptionalMust.id()))));
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ValidationRun run = createSampleRun("PASSED");
+        ComplianceScorecardView scorecard = customService.computeScorecard(run, List.of(
+                createTestResult("T_CORE_1", "T_CORE_1: Core mandatory", "SUCCESS"),
+                createTestResult("T_CORE_TLS", "T_CORE_TLS: Core optional TLS", "ABORTED")
+        ), Collections.emptyList());
+
+        RequirementTraceResult optionalTrace = scorecard.requirementMatrix().stream()
+                .filter(r -> coreOptionalMust.id().equals(r.id())).findFirst().orElseThrow();
+        assertThat(optionalTrace.status()).isEqualTo("EXCLUDED_CAPABILITY");
+        assertThat(optionalTrace.inActiveScope()).isFalse();
+        assertThat(scorecard.coreScore()).isEqualTo(100);
+        assertThat(scorecard.coreCoveragePercent()).isEqualTo(100);
+        assertThat(scorecard.excludedRequirementsCount()).isEqualTo(1);
+        assertThat(scorecard.untestedRequirementsCount()).isZero();
+        assertThat(scorecard.publishEligible()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Active run: capability-gated MUST with disposition=optional cleanly aborting is EXCLUDED_CAPABILITY and score stays 100%")
+    void testAbortedCapabilityGatedMustWithOptionalDisposition_ExcludedAndScoreStays100() {
+        // Intentional policy: during an active capability run (e.g., patch executed), an individual
+        // capability-gated MUST requirement with disposition="optional" that cleanly aborts via
+        // TestAbortedException is classified as EXCLUDED_CAPABILITY and excluded from the denominator.
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement coreReq = new SpecRequirement(
+                "RFC7644-3.1-core", "7644", "3.1", "", "MUST", "Core req", "", "core", "tested");
+        SpecRequirement patchReqPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH basic", "", "patch", "optional");
+        SpecRequirement patchSubfeatureAbort = new SpecRequirement(
+                "RFC7644-3.5.2-sub", "7644", "3.5.2", "", "MUST", "PATCH conditional sub-feature", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(coreReq.id(), coreReq);
+        reqMap.put(patchReqPass.id(), patchReqPass);
+        reqMap.put(patchSubfeatureAbort.id(), patchSubfeatureAbort);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(coreReq.id())).thenReturn(List.of("T_CORE"));
+        when(mockCatalog.getTestsForRequirement(patchReqPass.id())).thenReturn(List.of("T_PATCH_1"));
+        when(mockCatalog.getTestsForRequirement(patchSubfeatureAbort.id())).thenReturn(List.of("T_PATCH_SUB"));
+        when(mockCatalog.getTestMapping("T_CORE")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_CORE", "T_CORE: Core", "Spec", 1, List.of("core"), List.of(coreReq.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_1")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_1", "T_PATCH_1: Patch basic", "Spec", 2, List.of("patch"), List.of(patchReqPass.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_SUB")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_SUB", "T_PATCH_SUB: Patch sub-feature", "Spec", 3, List.of("patch"), List.of(patchSubfeatureAbort.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_PATCH_1", "T_PATCH_SUB"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PASSED"), List.of(
+                createTestResult("T_CORE", "T_CORE: Core", "SUCCESS"),
+                createTestResult("T_PATCH_1", "T_PATCH_1: Patch basic", "SUCCESS"),
+                createTestResult("T_PATCH_SUB", "T_PATCH_SUB: Patch sub-feature", "ABORTED")
+        ), Collections.emptyList());
+
+        RequirementTraceResult subTrace = scorecard.requirementMatrix().stream()
+                .filter(r -> patchSubfeatureAbort.id().equals(r.id())).findFirst().orElseThrow();
+        assertThat(subTrace.status()).isEqualTo("EXCLUDED_CAPABILITY");
+        assertThat(subTrace.inActiveScope()).isFalse();
+        assertThat(scorecard.coreScore()).isEqualTo(100);
+        assertThat(scorecard.excludedRequirementsCount()).isEqualTo(1);
+        assertThat(scorecard.untestedRequirementsCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("Active run: MUST with disposition=tested aborting stays in denominator and lowers score")
+    void testAbortedMustWithTestedDisposition_StaysInDenominatorAndLowersScore() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement corePass = new SpecRequirement(
+                "RFC7644-3.1-pass", "7644", "3.1", "", "MUST", "Core pass", "", "core", "tested");
+        SpecRequirement coreAbort = new SpecRequirement(
+                "RFC7644-3.1-abort", "7644", "3.1", "", "MUST", "Core tested abort", "", "core", "tested");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(corePass.id(), corePass);
+        reqMap.put(coreAbort.id(), coreAbort);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+        when(mockCatalog.getTestsForRequirement(corePass.id())).thenReturn(List.of("T_PASS"));
+        when(mockCatalog.getTestsForRequirement(coreAbort.id())).thenReturn(List.of("T_ABORT"));
+        when(mockCatalog.getTestMapping("T_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PASS", "T_PASS: Core pass", "Spec", 1, List.of("core"), List.of(corePass.id()))));
+        when(mockCatalog.getTestMapping("T_ABORT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_ABORT", "T_ABORT: Core tested abort", "Spec", 2, List.of("core"), List.of(coreAbort.id()))));
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PARTIAL"), List.of(
+                createTestResult("T_PASS", "T_PASS: Core pass", "SUCCESS"),
+                createTestResult("T_ABORT", "T_ABORT: Core tested abort", "ABORTED")
+        ), Collections.emptyList());
+
+        RequirementTraceResult abortedTrace = scorecard.requirementMatrix().stream()
+                .filter(r -> coreAbort.id().equals(r.id())).findFirst().orElseThrow();
+        assertThat(abortedTrace.status()).isEqualTo("UNTESTED");
+        assertThat(abortedTrace.inActiveScope()).isTrue();
+        assertThat(scorecard.coreScore()).isEqualTo(50);
+        assertThat(scorecard.mustBreakdown().totalPoints()).isEqualTo(6.0);
+        assertThat(scorecard.mustBreakdown().earnedPoints()).isEqualTo(3.0);
+        assertThat(scorecard.untestedRequirementsCount()).isEqualTo(1);
+        assertThat(scorecard.excludedRequirementsCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("Mixed keyword + implicit (RFC-traced and rfc:none) scoring and sanitized report generation succeed and validate against schema")
+    void testMixedKeywordAndImplicitRequirements_ScoringAndReportGeneration() throws Exception {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement keywordReq = new SpecRequirement(
+                "RFC7644-3.1-kw", "7644", "3.1", "", "MUST", "Keyword req", "Keyword req summary",
+                "core-crud", "core", "tested", "keyword", "");
+        SpecRequirement implicitRfcReq = new SpecRequirement(
+                "RFC7643-2.2-imp-abcdef", "7643", "2.2", "id", "MUST", "Unique id", "Created resources carry non-empty id",
+                "schema-conformance", "core", "tested", "implicit", "Implied by RFC 7643 section 2.2");
+        SpecRequirement implicitNoneReq = new SpecRequirement(
+                "IMP-general-123456", "none", "", "", "SHOULD", "", "Repeated GET calls are idempotent",
+                "general", "core", "tested", "implicit", "Standard HTTP GET contract");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(keywordReq.id(), keywordReq);
+        reqMap.put(implicitRfcReq.id(), implicitRfcReq);
+        reqMap.put(implicitNoneReq.id(), implicitNoneReq);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> {
+            when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r));
+            when(mockCatalog.getTestsForRequirement(id)).thenReturn(List.of(id));
+            when(mockCatalog.getTestMapping(id)).thenReturn(Optional.of(new TestSpecMapping(
+                    id, id + ": test", "Spec", 1, List.of("core"), List.of(id))));
+        });
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ValidationRun run = createSampleRun("PASSED");
+        java.lang.reflect.Field idField = ValidationRun.class.getDeclaredField("id");
+        idField.setAccessible(true);
+        idField.set(run, UUID.randomUUID());
+
+        List<ValidationTestResult> results = List.of(
+                createTestResult(keywordReq.id(), keywordReq.id() + ": test", "SUCCESS"),
+                createTestResult(implicitRfcReq.id(), implicitRfcReq.id() + ": test", "SUCCESS"),
+                createTestResult(implicitNoneReq.id(), implicitNoneReq.id() + ": test", "SUCCESS")
+        );
+
+        ComplianceScorecardView scorecard = customService.computeScorecard(run, results, Collections.emptyList());
+
+        assertThat(scorecard.coreScore()).isEqualTo(100);
+        assertThat(scorecard.activeRequirementsCount()).isEqualTo(3);
+        assertThat(scorecard.rfcSummaries()).containsKeys("7643", "7644", "9865", "9967", "none");
+        assertThat(scorecard.rfcSummaries().get("none").rfcTitle()).isEqualTo("Implicit");
+        assertThat(scorecard.rfcSummaries().get("none").totalRequirements()).isEqualTo(1);
+        assertThat(scorecard.rfcSummaries().get("none").conformancePercent()).isEqualTo(100);
+        assertThat(scorecard.rfcSummaries().values())
+                .noneMatch(s -> s.rfcTitle().toLowerCase(Locale.ROOT).contains("rfc none"));
+
+        RequirementTraceResult noneTrace = scorecard.requirementMatrix().stream()
+                .filter(r -> "IMP-general-123456".equals(r.id())).findFirst().orElseThrow();
+        assertThat(noneTrace.rfcUrl()).isNull();
+        assertThat(noneTrace.rfcLabel()).isEqualTo("Implicit");
+
+        // Report generation + JSON Schema validation must succeed cleanly
+        SanitizedComplianceReport report = ComplianceReportGenerator.buildSanitizedReport(run, null, scorecard, results);
+        assertThat(report.scorecard().rfcSummaries()).containsOnlyKeys("7643", "7644", "9865", "9967");
+        assertThat(report.scorecard().requirementMatrix()).hasSize(3);
+
+        ObjectMapper mapper = new ObjectMapper();
+        String reportJson = mapper.writeValueAsString(report);
+        assertThat(reportJson).doesNotContain("rfcnone").doesNotContain("RFC none");
+
+        GitHubCompliancePublisherService publisher = new GitHubCompliancePublisherService(
+                null, null, null, mapper, null, null);
+        publisher.validateReportSchema(reportJson);
     }
 
     private ComplianceScorecardView createMockScorecard(int score, String status) {

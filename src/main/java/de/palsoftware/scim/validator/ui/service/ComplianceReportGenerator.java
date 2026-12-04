@@ -358,6 +358,8 @@ public class ComplianceReportGenerator {
         );
     }
 
+    private static final List<String> CANONICAL_RFC_KEYS = List.of("7643", "7644", "9865", "9967");
+
     private static Map<String, RfcSectionSummary> defaultRfcSummaries() {
         Map<String, RfcSectionSummary> summaries = new LinkedHashMap<>();
         summaries.put("7643", new RfcSectionSummary("7643", "RFC 7643: Core Schemas", 0, 0, 0, 0.0, 0.0, 0));
@@ -368,18 +370,13 @@ public class ComplianceReportGenerator {
     }
 
     private static Map<String, RfcSectionSummary> ensureValidRfcSummaries(Map<String, RfcSectionSummary> rfcSummaries) {
-        if (rfcSummaries != null
-                && rfcSummaries.containsKey("7643")
-                && rfcSummaries.containsKey("7644")
-                && rfcSummaries.containsKey("9865")
-                && rfcSummaries.containsKey("9967")) {
-            return rfcSummaries;
+        Map<String, RfcSectionSummary> defaults = defaultRfcSummaries();
+        Map<String, RfcSectionSummary> filtered = new LinkedHashMap<>();
+        for (String rfc : CANONICAL_RFC_KEYS) {
+            RfcSectionSummary summary = rfcSummaries != null ? rfcSummaries.get(rfc) : null;
+            filtered.put(rfc, summary != null ? summary : defaults.get(rfc));
         }
-        Map<String, RfcSectionSummary> merged = new LinkedHashMap<>(defaultRfcSummaries());
-        if (rfcSummaries != null) {
-            merged.putAll(rfcSummaries);
-        }
-        return Collections.unmodifiableMap(merged);
+        return Collections.unmodifiableMap(filtered);
     }
 
     private static List<SanitizedTestResult> sanitizeTestResults(List<ValidationTestResult> testResults, String targetUrl) {

@@ -15,6 +15,7 @@ import org.springframework.core.io.support.ResourcePatternResolver;
 import org.springframework.stereotype.Service;
 import org.yaml.snakeyaml.Yaml;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -33,6 +34,8 @@ public class SpecCatalogService {
             "classpath:spec/rfc9865-requirements.yaml",
             "classpath:spec/rfc9967-requirements.yaml"
     );
+
+    public static final String IMPLICIT_CATALOG_PATTERN = "classpath*:spec/implicit/*-requirements.yaml";
 
     public static final Pattern TEST_ID_PATTERN = Pattern.compile("^([A-Z][A-Za-z0-9_.\\-]*):\\s*(.*)");
     public static final Pattern RAW_TEST_ID_SYNTAX = Pattern.compile("^[A-Z][A-Za-z0-9_.\\-]*$");
@@ -65,31 +68,87 @@ public class SpecCatalogService {
                 if (rows == null || rows.isEmpty()) {
                     throw new IllegalStateException("Catalog at " + location + " is empty or malformed");
                 }
-                for (Map<String, Object> map : rows) {
-                    String id = (String) map.get("id");
-                    String rfc = map.get("rfc") != null ? String.valueOf(map.get("rfc")) : "";
-                    String section = map.get("section") != null ? String.valueOf(map.get("section")) : "";
-                    String subject = (String) map.get("subject");
-                    String level = (String) map.get("level");
-                    String quote = (String) map.get("quote");
-                    String summary = (String) map.get("summary");
-                    String area = (String) map.get("area");
-                    String capability = (String) map.get("capability");
-                    String disposition = (String) map.get("disposition");
-
-                    SpecRequirement req = new SpecRequirement(
-                            id, rfc, section, subject, level, quote, summary, area, capability, disposition
-                    );
-                    if (requirements.containsKey(req.id())) {
-                        throw new IllegalStateException("Duplicate requirement ID in catalog: " + req.id());
-                    }
-                    requirements.put(req.id(), req);
-                    requirementToTests.putIfAbsent(req.id(), new ArrayList<>());
-                }
+                parseCatalogRows(rows, SpecRequirement.KIND_KEYWORD);
+            } catch (IllegalStateException e) {
+                log.error("Failed to load spec requirement catalog from {}", location, e);
+                throw e;
             } catch (Exception e) {
                 log.error("Failed to load spec requirement catalog from {}", location, e);
                 throw new IllegalStateException("Could not load catalog: " + location, e);
             }
+        }
+        loadImplicitCatalogs(yaml);
+    }
+
+    private void loadImplicitCatalogs(Yaml yaml) {
+        ResourcePatternResolver effectiveResolver =
+                resourceResolver != null ? resourceResolver : new PathMatchingResourcePatternResolver();
+        Resource[] discovered;
+        try {
+            discovered = effectiveResolver.getResources(IMPLICIT_CATALOG_PATTERN);
+        } catch (FileNotFoundException e) {
+            log.debug("No implicit requirement catalogs directory found for pattern {}", IMPLICIT_CATALOG_PATTERN);
+            return;
+        } catch (IOException e) {
+            log.error("Failed to discover implicit spec requirement catalogs for pattern {}", IMPLICIT_CATALOG_PATTERN, e);
+            throw new IllegalStateException("Could not discover implicit catalogs: " + IMPLICIT_CATALOG_PATTERN, e);
+        }
+        if (discovered == null || discovered.length == 0) {
+            return;
+        }
+
+        List<Resource> sorted = new ArrayList<>(discovered.length);
+        for (Resource res : discovered) {
+            if (res != null && res.exists()) {
+                sorted.add(res);
+            }
+        }
+        sorted.sort(Comparator.comparing((Resource r) -> r.getFilename() != null ? r.getFilename() : "")
+                .thenComparing(r -> r.getDescription() != null ? r.getDescription() : ""));
+
+        for (Resource res : sorted) {
+            String sourceLabel = res.getFilename() != null ? res.getFilename() : res.getDescription();
+            try (InputStream in = res.getInputStream()) {
+                List<Map<String, Object>> rows = yaml.load(in);
+                if (rows == null || rows.isEmpty()) {
+                    log.debug("Implicit catalog {} has no requirement entries; skipping", sourceLabel);
+                    continue;
+                }
+                parseCatalogRows(rows, SpecRequirement.KIND_IMPLICIT);
+            } catch (IllegalStateException e) {
+                log.error("Failed to load implicit spec requirement catalog from {}", sourceLabel, e);
+                throw e;
+            } catch (Exception e) {
+                log.error("Failed to load implicit spec requirement catalog from {}", sourceLabel, e);
+                throw new IllegalStateException("Could not load implicit catalog: " + sourceLabel, e);
+            }
+        }
+    }
+
+    private void parseCatalogRows(List<Map<String, Object>> rows, String defaultKind) {
+        for (Map<String, Object> map : rows) {
+            String id = (String) map.get("id");
+            String rfc = map.get("rfc") != null ? String.valueOf(map.get("rfc")) : "";
+            String section = map.get("section") != null ? String.valueOf(map.get("section")) : "";
+            String subject = (String) map.get("subject");
+            String level = (String) map.get("level");
+            String quote = (String) map.get("quote");
+            String summary = (String) map.get("summary");
+            String area = (String) map.get("area");
+            String capability = (String) map.get("capability");
+            String disposition = (String) map.get("disposition");
+            String rawKind = map.get("kind") != null ? String.valueOf(map.get("kind")) : null;
+            String kind = (rawKind == null || rawKind.isBlank()) ? defaultKind : rawKind;
+            String rationale = map.get("rationale") != null ? String.valueOf(map.get("rationale")) : "";
+
+            SpecRequirement req = new SpecRequirement(
+                    id, rfc, section, subject, level, quote, summary, area, capability, disposition, kind, rationale
+            );
+            if (requirements.containsKey(req.id())) {
+                throw new IllegalStateException("Duplicate requirement ID in catalog: " + req.id());
+            }
+            requirements.put(req.id(), req);
+            requirementToTests.putIfAbsent(req.id(), new ArrayList<>());
         }
     }
 

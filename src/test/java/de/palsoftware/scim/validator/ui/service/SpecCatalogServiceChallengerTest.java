@@ -175,7 +175,8 @@ public class SpecCatalogServiceChallengerTest {
         void testSpecCatalogServiceInit_UnconfiguredEnvironment() {
             SpecCatalogService fresh = new SpecCatalogService(resolver);
             assertThatCode(fresh::init).doesNotThrowAnyException();
-            assertThat(fresh.getTotalRequirementsCount()).isEqualTo(550);
+            assertThat(fresh.getTotalRequirementsCount()).isEqualTo(service.getTotalRequirementsCount()).isGreaterThanOrEqualTo(550);
+            assertThat(fresh.getRequirements().values().stream().filter(SpecRequirement::isKeyword).count()).isEqualTo(550);
             assertThat(fresh.getTotalTestsCount()).isEqualTo(service.getTotalTestsCount()).isPositive();
         }
 
@@ -187,7 +188,8 @@ public class SpecCatalogServiceChallengerTest {
                 Thread.currentThread().setContextClassLoader(null);
                 SpecCatalogService fallbackService = new SpecCatalogService(resolver);
                 assertThatCode(fallbackService::init).doesNotThrowAnyException();
-                assertThat(fallbackService.getTotalRequirementsCount()).isEqualTo(550);
+                assertThat(fallbackService.getTotalRequirementsCount()).isEqualTo(service.getTotalRequirementsCount()).isGreaterThanOrEqualTo(550);
+                assertThat(fallbackService.getRequirements().values().stream().filter(SpecRequirement::isKeyword).count()).isEqualTo(550);
                 assertThat(fallbackService.getTotalTestsCount()).isEqualTo(service.getTotalTestsCount());
             } finally {
                 Thread.currentThread().setContextClassLoader(originalCl);
@@ -239,15 +241,23 @@ public class SpecCatalogServiceChallengerTest {
         }
 
         @Test
-        @DisplayName("INVARIANT: Normative levels strictly evaluate MUST=3, SHOULD=2, MAY/OPTIONAL=1 for total weight 1222")
+        @DisplayName("INVARIANT: Normative levels strictly evaluate MUST=3, SHOULD=2, MAY/OPTIONAL=1 (keyword weight 1222 + implicit)")
         void testNormativeWeightIntegrity() {
             Map<String, SpecRequirement> reqs = service.getRequirements();
-            assertThat(reqs).hasSize(550);
+            long keywordCount = reqs.values().stream().filter(SpecRequirement::isKeyword).count();
+            long implicitCount = reqs.values().stream().filter(SpecRequirement::isImplicit).count();
+            assertThat(keywordCount).isEqualTo(550);
+            assertThat(reqs).hasSize((int) (keywordCount + implicitCount));
 
-            int mustCount = 0;
-            int shouldCount = 0;
-            int mayCount = 0;
-            int optionalCount = 0;
+            int keywordMustCount = 0;
+            int keywordShouldCount = 0;
+            int keywordMayCount = 0;
+            int keywordOptionalCount = 0;
+            int keywordPoints = 0;
+            int totalMustCount = 0;
+            int totalShouldCount = 0;
+            int totalMayCount = 0;
+            int totalOptionalCount = 0;
             int totalPoints = 0;
 
             for (SpecRequirement r : reqs.values()) {
@@ -258,32 +268,39 @@ public class SpecCatalogServiceChallengerTest {
                     case "MUST" -> {
                         assertThat(w).isEqualTo(3);
                         assertThat(r.isMust()).isTrue();
-                        mustCount++;
+                        totalMustCount++;
+                        if (r.isKeyword()) keywordMustCount++;
                     }
                     case "SHOULD" -> {
                         assertThat(w).isEqualTo(2);
                         assertThat(r.isShould()).isTrue();
-                        shouldCount++;
+                        totalShouldCount++;
+                        if (r.isKeyword()) keywordShouldCount++;
                     }
                     case "MAY" -> {
                         assertThat(w).isEqualTo(1);
                         assertThat(r.isMayOrOptional()).isTrue();
-                        mayCount++;
+                        totalMayCount++;
+                        if (r.isKeyword()) keywordMayCount++;
                     }
                     case "OPTIONAL" -> {
                         assertThat(w).isEqualTo(1);
                         assertThat(r.isMayOrOptional()).isTrue();
-                        optionalCount++;
+                        totalOptionalCount++;
+                        if (r.isKeyword()) keywordOptionalCount++;
                     }
                 }
                 totalPoints += w;
+                if (r.isKeyword()) keywordPoints += w;
             }
 
-            assertThat(mustCount).isEqualTo(300);
-            assertThat(shouldCount).isEqualTo(72);
-            assertThat(mayCount).isEqualTo(178);
-            assertThat(optionalCount).isEqualTo(0);
-            assertThat(totalPoints).isEqualTo(1222);
+            assertThat(keywordMustCount).isEqualTo(300);
+            assertThat(keywordShouldCount).isEqualTo(72);
+            assertThat(keywordMayCount).isEqualTo(178);
+            assertThat(keywordOptionalCount).isEqualTo(0);
+            assertThat(keywordPoints).isEqualTo(1222);
+            assertThat(totalOptionalCount).isEqualTo(0);
+            assertThat(totalPoints).isEqualTo(totalMustCount * 3 + totalShouldCount * 2 + totalMayCount);
         }
 
         @Test
@@ -324,7 +341,8 @@ public class SpecCatalogServiceChallengerTest {
                     tested++;
                 }
             }
-            assertThat(tested + untested).isEqualTo(550);
+            assertThat(tested + untested).isEqualTo(reqs.size());
+            assertThat(reqs.values().stream().filter(SpecRequirement::isKeyword).count()).isEqualTo(550);
 
             Set<String> mappedRequirementIds = new HashSet<>();
             for (TestSpecMapping mapping : service.getAllMappings()) {
@@ -678,10 +696,13 @@ public class SpecCatalogServiceChallengerTest {
     class Phase1TraceabilityChallengeTests {
 
         @Test
-        @DisplayName("CHALLENGE 1: Exactly 550 requirements and a consistent set of mapped Spock test methods")
+        @DisplayName("CHALLENGE 1: Exactly 550 keyword requirements (plus any implicit catalogs) and a consistent set of mapped Spock test methods")
         void testRequirementAndTestCountsExact() {
-            assertThat(service.getTotalRequirementsCount()).isEqualTo(550);
-            assertThat(service.getRequirements()).hasSize(550);
+            long keywordCount = service.getRequirements().values().stream().filter(SpecRequirement::isKeyword).count();
+            long implicitCount = service.getRequirements().values().stream().filter(SpecRequirement::isImplicit).count();
+            assertThat(keywordCount).isEqualTo(550);
+            assertThat(service.getTotalRequirementsCount()).isEqualTo((int) (keywordCount + implicitCount));
+            assertThat(service.getRequirements()).hasSize(service.getTotalRequirementsCount());
             assertThat(service.getTotalTestsCount()).isPositive();
             assertThat(service.getAllTestMappings()).hasSize(service.getTotalTestsCount());
             assertThat(service.getAllMappings()).hasSize(service.getTotalTestsCount());

@@ -3,6 +3,7 @@ package de.palsoftware.scim.validator.ui.model.spec;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.Locale;
 import java.util.Objects;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -16,9 +17,28 @@ public record SpecRequirement(
         @JsonProperty("summary") String summary,
         @JsonProperty("area") String area,
         @JsonProperty("capability") String capability,
-        @JsonProperty("disposition") String disposition
+        @JsonProperty("disposition") String disposition,
+        @JsonProperty("kind") String kind,
+        @JsonProperty("rationale") String rationale
 ) {
     public static final String CORE_CAPABILITY = "core";
+    public static final String KIND_KEYWORD = "keyword";
+    public static final String KIND_IMPLICIT = "implicit";
+
+    public SpecRequirement(
+            String id,
+            String rfc,
+            String section,
+            String subject,
+            String level,
+            String quote,
+            String summary,
+            String area,
+            String capability,
+            String disposition
+    ) {
+        this(id, rfc, section, subject, level, quote, summary, area, capability, disposition, null, null);
+    }
 
     public SpecRequirement(
             String id,
@@ -31,7 +51,7 @@ public record SpecRequirement(
             String capability,
             String disposition
     ) {
-        this(id, rfc, section, subject, level, quote, null, area, capability, disposition);
+        this(id, rfc, section, subject, level, quote, null, area, capability, disposition, null, null);
     }
 
     public SpecRequirement {
@@ -59,7 +79,15 @@ public record SpecRequirement(
             area = "";
         }
         if (level != null) {
-            level = level.trim().toUpperCase();
+            level = level.trim().toUpperCase(Locale.ROOT);
+        }
+        if (kind == null || kind.isBlank()) {
+            kind = KIND_KEYWORD;
+        } else {
+            kind = kind.trim().toLowerCase(Locale.ROOT);
+        }
+        if (rationale == null) {
+            rationale = "";
         }
     }
 
@@ -107,6 +135,14 @@ public record SpecRequirement(
         return "tested".equalsIgnoreCase(disposition);
     }
 
+    public boolean isImplicit() {
+        return KIND_IMPLICIT.equalsIgnoreCase(kind);
+    }
+
+    public boolean isKeyword() {
+        return KIND_KEYWORD.equalsIgnoreCase(kind);
+    }
+
     /**
      * True for dispositions that take part in scoring. The generated catalogs mark requirements
      * as "unassigned" or "gap" until a test covers them; those still count (UNTESTED if nothing ran),
@@ -129,6 +165,9 @@ public record SpecRequirement(
             return null;
         }
         String trimmedRfc = rfc.trim();
+        if ("none".equalsIgnoreCase(trimmedRfc)) {
+            return null;
+        }
         if (section == null || section.isBlank()) {
             return "https://www.rfc-editor.org/rfc/rfc" + trimmedRfc;
         }
@@ -140,6 +179,9 @@ public record SpecRequirement(
             return "";
         }
         String trimmedRfc = rfc.trim();
+        if ("none".equalsIgnoreCase(trimmedRfc)) {
+            return "Implicit";
+        }
         if (section == null || section.isBlank()) {
             return "RFC " + trimmedRfc;
         }

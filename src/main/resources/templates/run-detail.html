@@ -1705,6 +1705,11 @@
                             <div class="rfc-card-score" th:text="${scorecard.rfcSummaries.get('9967').activeRequirements > 0 ? scorecard.rfcSummaries.get('9967').conformancePercent + '%' : 'N/A'}">100%</div>
                             <div class="rfc-card-sub" th:text="${scorecard.rfcSummaries.get('9967').activeRequirements + '/' + scorecard.rfcSummaries.get('9967').totalRequirements + ' in-scope reqs'}">5/5 in-scope reqs</div>
                         </div>
+                        <div class="rfc-summary-card" th:if="${scorecard.rfcSummaries.containsKey('none')}" onclick="filterMatrixByRfc('none', this)">
+                            <div class="rfc-card-title">Implicit</div>
+                            <div class="rfc-card-score" th:text="${scorecard.rfcSummaries.get('none').activeRequirements > 0 ? scorecard.rfcSummaries.get('none').conformancePercent + '%' : 'N/A'}">100%</div>
+                            <div class="rfc-card-sub" th:text="${scorecard.rfcSummaries.get('none').activeRequirements + '/' + scorecard.rfcSummaries.get('none').totalRequirements + ' in-scope reqs'}">0/0 in-scope reqs</div>
+                        </div>
                     </div>
 
                     <!-- Search and Filtering Bar -->
@@ -1741,7 +1746,7 @@
                             <tbody>
                             <tr th:each="req : ${scorecard.requirementMatrix}"
                                 th:id="${'req-' + req.id}"
-                                th:attr="data-rfc=${req.rfc}, data-status=${req.status}">
+                                th:attr="data-rfc=${req.rfc != null ? #strings.toLowerCase(#strings.trim(req.rfc)) : ''}, data-status=${req.status}">
                                 <td class="req-id-cell">
                                     <span th:text="${req.id}">RFC7644-4-R1</span>
                                     <div class="req-rfc-section">
