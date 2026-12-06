@@ -1,6 +1,7 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
@@ -77,13 +78,13 @@ public class ComplianceScoreService {
     private final ObjectMapper objectMapper;
 
     public ComplianceScoreService(SpecCatalogService specCatalogService) {
-        this(specCatalogService, new ObjectMapper());
+        this(specCatalogService, JsonMapper.builder().build());
     }
 
     @Autowired
     public ComplianceScoreService(SpecCatalogService specCatalogService, @Autowired(required = false) ObjectMapper objectMapper) {
         this.specCatalogService = specCatalogService;
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = objectMapper != null ? objectMapper : JsonMapper.builder().build();
     }
 
     /**

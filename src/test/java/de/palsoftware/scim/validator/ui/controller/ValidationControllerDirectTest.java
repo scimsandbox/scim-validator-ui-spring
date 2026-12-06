@@ -104,6 +104,22 @@ class ValidationControllerDirectTest {
 
 
     @Test
+    void exportRun_returnsPrettyPrintedJsonWithIsoTimestamps() throws Exception {
+        UUID runId = runService.createdRun.getId();
+
+        ResponseEntity<org.springframework.core.io.Resource> response = controller.exportRun(runId, authentication);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        String json = new String(response.getBody().getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(json)
+                .contains("\"run\"")
+                .contains("\"tests\"")
+                .contains(runId.toString())
+                .containsPattern("\"executedAt\"\\s*:\\s*\"\\d{4}-\\d{2}-\\d{2}T");
+    }
+
+    @Test
     void executeSync_redirectsToRunDetail() {
         ValidationRunForm form = new ValidationRunForm("Nightly Run", "https://example.com/scim", "secret-token");
         BindingResult bindingResult = new BeanPropertyBindingResult(form, "runForm");
@@ -276,6 +292,11 @@ class ValidationControllerDirectTest {
         @Override
         public ValidationRunView getRun(UUID runId, String actorEmail, boolean admin) {
             return ValidationRunView.from(createdRun);
+        }
+
+        @Override
+        public List<de.palsoftware.scim.validator.ui.dto.ValidationTestResultView> getTestResults(UUID runId, String actorEmail, boolean admin) {
+            return List.of();
         }
 
         @Override
