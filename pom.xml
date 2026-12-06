@@ -41,7 +41,7 @@
         <commons-codec.version>1.23.0</commons-codec.version>
         <groovy.version>4.0.31</groovy.version>
         <spock.version>2.5-groovy-4.0</spock.version>
-        <rest-assured.version>6.3.0</rest-assured.version>
+        <rest-assured.version>7.0.0</rest-assured.version>
         <datafaker.version>2.7.0</datafaker.version>
         <commons-lang3.version>3.22.0</commons-lang3.version>
         <jacoco.version>0.8.16</jacoco.version>
