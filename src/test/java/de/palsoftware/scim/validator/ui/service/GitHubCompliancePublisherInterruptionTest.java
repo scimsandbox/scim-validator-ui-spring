@@ -1,6 +1,6 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.spec.CompliancePublicationResult;
 import de.palsoftware.scim.validator.ui.model.spec.CompliancePublishRequest;
 import de.palsoftware.scim.validator.ui.repo.ValidationRunPublicationRepository;
@@ -86,7 +86,7 @@ class GitHubCompliancePublisherInterruptionTest {
                 authService,
                 new ComplianceReportGenerator(),
                 new ComplianceBadgeGenerator(),
-                new ObjectMapper(),
+                JsonMapper.builder().build(),
                 httpClient,
                 "https://api.github.example"
         );

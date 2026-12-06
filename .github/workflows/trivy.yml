@@ -21,4 +21,3 @@ jobs:
     with:
       image-name: scim-validator-ui-spring:scan
       maven-github-packages: true
-      trivyignores: ".trivyignore"

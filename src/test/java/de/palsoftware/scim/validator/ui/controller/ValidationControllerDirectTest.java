@@ -3,6 +3,7 @@ package de.palsoftware.scim.validator.ui.controller;
 import de.palsoftware.scim.validator.ui.dto.ValidationProgress;
 import de.palsoftware.scim.validator.ui.dto.ValidationRunForm;
 import de.palsoftware.scim.validator.ui.dto.ValidationRunView;
+import de.palsoftware.scim.validator.ui.dto.ValidationTestResultView;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.security.TargetUrlPolicy;
 import de.palsoftware.scim.validator.ui.service.MgmtUserService;
@@ -10,6 +11,7 @@ import de.palsoftware.scim.validator.ui.service.ValidationProgressTracker;
 import de.palsoftware.scim.validator.ui.service.ValidationRunService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -22,6 +24,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
 
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -102,6 +105,22 @@ class ValidationControllerDirectTest {
         assertThat(response.getBody().currentSpec()).isEqualTo("A3_UserCrudSpec");
     }
 
+
+    @Test
+    void exportRun_returnsPrettyPrintedJsonWithIsoTimestamps() throws Exception {
+        UUID runId = runService.createdRun.getId();
+
+        ResponseEntity<Resource> response = controller.exportRun(runId, authentication);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        String json = new String(response.getBody().getContentAsByteArray(), StandardCharsets.UTF_8);
+        assertThat(json)
+                .contains("\"run\"")
+                .contains("\"tests\"")
+                .contains(runId.toString())
+                .containsPattern("\"executedAt\"\\s*:\\s*\"\\d{4}-\\d{2}-\\d{2}T");
+    }
 
     @Test
     void executeSync_redirectsToRunDetail() {
@@ -276,6 +295,11 @@ class ValidationControllerDirectTest {
         @Override
         public ValidationRunView getRun(UUID runId, String actorEmail, boolean admin) {
             return ValidationRunView.from(createdRun);
+        }
+
+        @Override
+        public List<ValidationTestResultView> getTestResults(UUID runId, String actorEmail, boolean admin) {
+            return List.of();
         }
 
         @Override

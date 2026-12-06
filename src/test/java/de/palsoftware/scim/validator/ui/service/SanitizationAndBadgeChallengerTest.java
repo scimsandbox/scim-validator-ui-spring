@@ -1,7 +1,7 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationRunPublication;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
@@ -44,7 +44,7 @@ class SanitizationAndBadgeChallengerTest {
     @BeforeEach
     void setUp() throws Exception {
         badgeGenerator = new ComplianceBadgeGenerator();
-        objectMapper = new ObjectMapper();
+        objectMapper = JsonMapper.builder().build();
 
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);

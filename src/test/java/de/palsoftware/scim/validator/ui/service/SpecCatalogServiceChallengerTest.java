@@ -1,6 +1,5 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
@@ -57,7 +56,7 @@ public class SpecCatalogServiceChallengerTest {
         resolver = new PathMatchingResourcePatternResolver();
         service = new SpecCatalogService(resolver);
         service.init();
-        scoreService = new ComplianceScoreService(service, new ObjectMapper());
+        scoreService = new ComplianceScoreService(service);
     }
 
     // ─────────────────────────────────────────────────────────────────────────────

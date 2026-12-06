@@ -1,8 +1,9 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -61,7 +62,7 @@ class GitHubCompliancePublisherChallengerTest {
                 "\n-----END PRIVATE KEY-----";
 
         mockServer = new MockGitHubApiServer();
-        objectMapper = new ObjectMapper();
+        objectMapper = JsonMapper.builder().build();
         badgeGenerator = new ComplianceBadgeGenerator();
         reportGenerator = new ComplianceReportGenerator();
 
@@ -567,8 +568,8 @@ class GitHubCompliancePublisherChallengerTest {
         JsonNode treeJson = objectMapper.readTree(treeReq.body());
         String indexContent = null;
         for (JsonNode entry : treeJson.path("tree")) {
-            if ("compliance/index.json".equals(entry.path("path").asText())) {
-                indexContent = entry.path("content").asText();
+            if ("compliance/index.json".equals(entry.path("path").asString())) {
+                indexContent = entry.path("content").asString();
             }
         }
         assertThat(indexContent).isNotNull();
@@ -690,13 +691,13 @@ class GitHubCompliancePublisherChallengerTest {
         String runBadgeSvg = null;
         String productBadgeSvg = null;
         for (JsonNode entry : treeJson.path("tree")) {
-            String p = entry.path("path").asText();
+            String p = entry.path("path").asString();
             if ("compliance/index.json".equals(p)) {
-                indexContent = entry.path("content").asText();
+                indexContent = entry.path("content").asString();
             } else if (("compliance/badges/" + sampleRunId + ".svg").equals(p)) {
-                runBadgeSvg = entry.path("content").asText();
+                runBadgeSvg = entry.path("content").asString();
             } else if ("compliance/badges/scim-sandbox-go.svg".equals(p)) {
-                productBadgeSvg = entry.path("content").asText();
+                productBadgeSvg = entry.path("content").asString();
             }
         }
 
@@ -1048,7 +1049,7 @@ class GitHubCompliancePublisherChallengerTest {
         private final HttpServer server;
         private final int port;
         private final String baseUrl;
-        private final ObjectMapper mapper = new ObjectMapper();
+        private final ObjectMapper mapper = JsonMapper.builder().build();
         private final List<MockGitHubApiServer.RecordedRequest> recorded = new CopyOnWriteArrayList<>();
         private final int failStep;
         private final boolean failDelete;

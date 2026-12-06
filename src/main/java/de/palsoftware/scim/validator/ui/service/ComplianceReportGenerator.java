@@ -1,8 +1,9 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationRunPublication;
@@ -36,7 +37,7 @@ import java.util.regex.Pattern;
 public class ComplianceReportGenerator {
 
     private static final Logger log = LoggerFactory.getLogger(ComplianceReportGenerator.class);
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder().build();
     private static final Pattern URL_PATTERN = Pattern.compile("(?i)https?://[^\\s\"'>\\]\\)]+");
     private static final Pattern BEARER_PATTERN = Pattern.compile("(?i)bearer\\s+[A-Za-z0-9_\\-\\.~+/=]{8,}");
     private static final Pattern BASIC_PATTERN = Pattern.compile("(?i)basic\\s+[A-Za-z0-9+/=]{8,}");

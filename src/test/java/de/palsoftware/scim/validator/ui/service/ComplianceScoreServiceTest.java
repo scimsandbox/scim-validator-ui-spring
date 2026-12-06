@@ -1,6 +1,7 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
@@ -25,7 +26,7 @@ class ComplianceScoreServiceTest {
     @BeforeAll
     static void setUp() {
         catalogService = CoveredSpecCatalog.create();
-        scoreService = new ComplianceScoreService(catalogService, new ObjectMapper());
+        scoreService = new ComplianceScoreService(catalogService);
     }
 
     /** Score as the service rounds it: never 100 while points are missing. */
@@ -1352,7 +1353,7 @@ class ComplianceScoreServiceTest {
         assertThat(report.scorecard().rfcSummaries()).containsOnlyKeys("7643", "7644", "9865", "9967");
         assertThat(report.scorecard().requirementMatrix()).hasSize(3);
 
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.builder().build();
         String reportJson = mapper.writeValueAsString(report);
         assertThat(reportJson).doesNotContain("rfcnone").doesNotContain("RFC none");
 

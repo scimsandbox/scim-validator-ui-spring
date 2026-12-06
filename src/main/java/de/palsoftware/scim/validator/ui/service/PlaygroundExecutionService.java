@@ -1,7 +1,8 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.dto.PlaygroundExecuteRequest;
 import de.palsoftware.scim.validator.ui.dto.PlaygroundExecuteResponse;
 import de.palsoftware.scim.validator.ui.security.PinnedTargetHttpSupport;
@@ -75,7 +76,7 @@ public class PlaygroundExecutionService {
 
     @Autowired
     public PlaygroundExecutionService(TargetUrlPolicy targetUrlPolicy) {
-        this.objectMapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+        this.objectMapper = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
         this.targetUrlPolicy = Objects.requireNonNullElse(targetUrlPolicy, TargetUrlPolicy.DEFAULT_STRICT);
     }
 

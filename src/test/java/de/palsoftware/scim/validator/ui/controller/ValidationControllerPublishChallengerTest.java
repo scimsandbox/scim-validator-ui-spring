@@ -41,6 +41,9 @@ import org.springframework.validation.BindingResult;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -917,7 +920,7 @@ class ValidationControllerPublishChallengerTest {
     @DisplayName("JSON Schema Draft 2020-12 Validation & Report Generator Tests")
     class ReportJsonSchemaValidationTests {
 
-        private final com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        private final ObjectMapper mapper = JsonMapper.builder().build();
         private final GitHubCompliancePublisherService realPublisher =
                 new GitHubCompliancePublisherService(null, new de.palsoftware.scim.validator.ui.service.ComplianceReportGenerator(), null);
 
@@ -997,8 +1000,8 @@ class ValidationControllerPublishChallengerTest {
             String baseJson = buildValidReportJsonWithSkippedAndMatrix();
 
             // Root additional property
-            com.fasterxml.jackson.databind.node.ObjectNode rootExtra =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
+            ObjectNode rootExtra =
+                    (ObjectNode) mapper.readTree(baseJson);
             rootExtra.put("unexpectedRootField", "evil");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(rootExtra))
@@ -1006,36 +1009,36 @@ class ValidationControllerPublishChallengerTest {
                     .hasMessageContaining("Unknown additional property not allowed at $: unexpectedRootField");
 
             // metadata additional property
-            com.fasterxml.jackson.databind.node.ObjectNode metaExtra =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) metaExtra.get("metadata")).put("secretField", "leak");
+            ObjectNode metaExtra =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) metaExtra.get("metadata")).put("secretField", "leak");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(metaExtra))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Unknown additional property not allowed at $.metadata: secretField");
 
             // scorecard additional property
-            com.fasterxml.jackson.databind.node.ObjectNode scExtra =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) scExtra.get("scorecard")).put("extraScoreField", 123);
+            ObjectNode scExtra =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) scExtra.get("scorecard")).put("extraScoreField", 123);
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(scExtra))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Unknown additional property not allowed at $.scorecard: extraScoreField");
 
             // requirementRow additional property
-            com.fasterxml.jackson.databind.node.ObjectNode reqExtra =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) reqExtra.at("/scorecard/requirementMatrix/0")).put("extraReq", true);
+            ObjectNode reqExtra =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) reqExtra.at("/scorecard/requirementMatrix/0")).put("extraReq", true);
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(reqExtra))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Unknown additional property not allowed at $.scorecard.requirementMatrix[0]: extraReq");
 
             // testResultRow additional property
-            com.fasterxml.jackson.databind.node.ObjectNode trExtra =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) trExtra.at("/testResults/0")).put("requestBody", "leaked");
+            ObjectNode trExtra =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) trExtra.at("/testResults/0")).put("requestBody", "leaked");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(trExtra))
             ).isInstanceOf(IllegalArgumentException.class)
@@ -1047,17 +1050,17 @@ class ValidationControllerPublishChallengerTest {
             String baseJson = buildValidReportJsonWithSkippedAndMatrix();
 
             // 1. Non-integer coreScore (99.5)
-            com.fasterxml.jackson.databind.node.ObjectNode floatScore =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) floatScore.get("scorecard")).put("coreScore", 99.5);
+            ObjectNode floatScore =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) floatScore.get("scorecard")).put("coreScore", 99.5);
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(floatScore))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.scorecard.coreScore");
 
             // 2. Wrong schemaVersion const
-            com.fasterxml.jackson.databind.node.ObjectNode badVersion =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
+            ObjectNode badVersion =
+                    (ObjectNode) mapper.readTree(baseJson);
             badVersion.put("schemaVersion", "2.0.0");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badVersion))
@@ -1065,62 +1068,62 @@ class ValidationControllerPublishChallengerTest {
                     .hasMessageContaining("$.schemaVersion");
 
             // 3. Missing rfcSummaries key "9967"
-            com.fasterxml.jackson.databind.node.ObjectNode missingRfc =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) missingRfc.at("/scorecard/rfcSummaries")).remove("9967");
+            ObjectNode missingRfc =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) missingRfc.at("/scorecard/rfcSummaries")).remove("9967");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(missingRfc))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Missing required property at $.scorecard.rfcSummaries: 9967");
 
             // 4. capabilitySummary.totalCount < 1
-            com.fasterxml.jackson.databind.node.ObjectNode zeroTotalCaps =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) zeroTotalCaps.at("/scorecard/capabilitySummary")).put("totalCount", 0);
+            ObjectNode zeroTotalCaps =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) zeroTotalCaps.at("/scorecard/capabilitySummary")).put("totalCount", 0);
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(zeroTotalCaps))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.scorecard.capabilitySummary.totalCount");
 
             // 5. Invalid colourGradient.name enum and hex colour pattern
-            com.fasterxml.jackson.databind.node.ObjectNode badGradName =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) badGradName.at("/scorecard/colourGradient")).put("name", "PURPLE");
+            ObjectNode badGradName =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) badGradName.at("/scorecard/colourGradient")).put("name", "PURPLE");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badGradName))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.scorecard.colourGradient.name");
 
-            com.fasterxml.jackson.databind.node.ObjectNode badHex =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) badHex.at("/scorecard/colourGradient")).put("startColor", "#GGGGGG");
+            ObjectNode badHex =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) badHex.at("/scorecard/colourGradient")).put("startColor", "#GGGGGG");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badHex))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.scorecard.colourGradient.startColor");
 
             // 6. Invalid requirementRow level/weight mismatch (allOf if/then)
-            com.fasterxml.jackson.databind.node.ObjectNode badWeight =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) badWeight.at("/scorecard/requirementMatrix/0")).put("weight", 1);
+            ObjectNode badWeight =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) badWeight.at("/scorecard/requirementMatrix/0")).put("weight", 1);
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badWeight))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.scorecard.requirementMatrix[0].weight");
 
             // 7. Invalid testResultRow.status enum
-            com.fasterxml.jackson.databind.node.ObjectNode badTestStatus =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) badTestStatus.at("/testResults/0")).put("status", "INVALID_STATUS");
+            ObjectNode badTestStatus =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) badTestStatus.at("/testResults/0")).put("status", "INVALID_STATUS");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badTestStatus))
             ).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("$.testResults[0].status");
 
             // 8. Invalid projectUrl pattern
-            com.fasterxml.jackson.databind.node.ObjectNode badProjectUrl =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(baseJson);
-            ((com.fasterxml.jackson.databind.node.ObjectNode) badProjectUrl.get("metadata")).put("projectUrl", "ftp://example.com");
+            ObjectNode badProjectUrl =
+                    (ObjectNode) mapper.readTree(baseJson);
+            ((ObjectNode) badProjectUrl.get("metadata")).put("projectUrl", "ftp://example.com");
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                     realPublisher.validateReportSchema(mapper.writeValueAsString(badProjectUrl))
             ).isInstanceOf(IllegalArgumentException.class)

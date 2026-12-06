@@ -78,7 +78,8 @@ This repository contains two surfaces of the SCIM sandbox:
 ## Runtime Notes
 
 - Java: 25
-- Spring Boot: 3.5.14
+- Spring Boot: 4.2.0
+- JSON: Jackson 3 (`tools.jackson`) for databind (annotations remain `com.fasterxml.jackson.annotation`)
 - Database: PostgreSQL
 - Templating: Thymeleaf
 - Security: Spring Security OAuth2 client with Auth0 OIDC

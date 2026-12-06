@@ -1,8 +1,9 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.mock.MockGitHubApiServer;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationRunPublication;
@@ -16,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -23,6 +26,7 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
@@ -68,7 +72,7 @@ class GitHubCompliancePublisherServiceTest {
                 "\n-----END RSA PRIVATE KEY-----";
 
         mockServer = new MockGitHubApiServer();
-        objectMapper = new ObjectMapper();
+        objectMapper = JsonMapper.builder().build();
 
         authService = new GitHubAuthService(
                 "123456",
@@ -142,13 +146,13 @@ class GitHubCompliancePublisherServiceTest {
         // Verify Header
         String headerJson = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
         JsonNode headerNode = objectMapper.readTree(headerJson);
-        assertThat(headerNode.path("alg").asText()).isEqualTo("RS256");
-        assertThat(headerNode.path("typ").asText()).isEqualTo("JWT");
+        assertThat(headerNode.path("alg").asString()).isEqualTo("RS256");
+        assertThat(headerNode.path("typ").asString()).isEqualTo("JWT");
 
         // Verify Claims
         String claimsJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
         JsonNode claimsNode = objectMapper.readTree(claimsJson);
-        assertThat(claimsNode.path("iss").asText()).isEqualTo("123456");
+        assertThat(claimsNode.path("iss").asString()).isEqualTo("123456");
         assertThat(claimsNode.has("iat")).isTrue();
         assertThat(claimsNode.has("exp")).isTrue();
         assertThat(claimsNode.path("exp").asLong() - claimsNode.path("iat").asLong()).isEqualTo(600L);
@@ -234,21 +238,21 @@ class GitHubCompliancePublisherServiceTest {
                 .findFirst().orElseThrow();
         JsonNode branchJson = objectMapper.readTree(branchReq.body());
         String shortId = runId.toString().substring(0, 8);
-        assertThat(branchJson.path("ref").asText()).isEqualTo("refs/heads/publish/scim-sandbox-go-" + shortId);
+        assertThat(branchJson.path("ref").asString()).isEqualTo("refs/heads/publish/scim-sandbox-go-" + shortId);
 
         // 3. Verify Step 5: Tree creation with 4 files and base_tree
         var treeReq = requests.stream()
                 .filter(r -> "POST".equals(r.method()) && r.path().endsWith("/git/trees"))
                 .findFirst().orElseThrow();
         JsonNode treeJson = objectMapper.readTree(treeReq.body());
-        assertThat(treeJson.path("base_tree").asText()).isEqualTo("6ef19b41225c5369f1c104d45d8d85efa9b057b53b");
+        assertThat(treeJson.path("base_tree").asString()).isEqualTo("6ef19b41225c5369f1c104d45d8d85efa9b057b53b");
         JsonNode treeEntries = treeJson.path("tree");
         assertThat(treeEntries).hasSize(4);
 
         // Check file paths in tree
         List<String> treePaths = new java.util.ArrayList<>();
         for (JsonNode entry : treeEntries) {
-            treePaths.add(entry.path("path").asText());
+            treePaths.add(entry.path("path").asString());
         }
         assertThat(treePaths).contains(
                 "compliance/badges/" + runId + ".svg",
@@ -262,22 +266,22 @@ class GitHubCompliancePublisherServiceTest {
                 .filter(r -> "POST".equals(r.method()) && r.path().endsWith("/git/commits"))
                 .findFirst().orElseThrow();
         JsonNode commitJson = objectMapper.readTree(commitReq.body());
-        assertThat(commitJson.path("message").asText()).contains("SCIM Sandbox (Go) 0.2.11 scorecard");
+        assertThat(commitJson.path("message").asString()).contains("SCIM Sandbox (Go) 0.2.11 scorecard");
 
         // 5. Verify Step 8: PR creation
         var prReq = requests.stream()
                 .filter(r -> "POST".equals(r.method()) && r.path().endsWith("/pulls"))
                 .findFirst().orElseThrow();
         JsonNode prJson = objectMapper.readTree(prReq.body());
-        assertThat(prJson.path("head").asText()).isEqualTo("publish/scim-sandbox-go-" + shortId);
-        assertThat(prJson.path("base").asText()).isEqualTo("main");
+        assertThat(prJson.path("head").asString()).isEqualTo("publish/scim-sandbox-go-" + shortId);
+        assertThat(prJson.path("base").asString()).isEqualTo("main");
 
         // 6. Verify Step 9: Squash merge
         var mergeReq = requests.stream()
                 .filter(r -> "PUT".equals(r.method()) && r.path().contains("/pulls/42/merge"))
                 .findFirst().orElseThrow();
         JsonNode mergeJson = objectMapper.readTree(mergeReq.body());
-        assertThat(mergeJson.path("merge_method").asText()).isEqualTo("squash");
+        assertThat(mergeJson.path("merge_method").asString()).isEqualTo("squash");
 
         // 7. Verify Step 10: Temporary branch deleted in finally
         var deleteReq = requests.stream()
@@ -403,8 +407,8 @@ class GitHubCompliancePublisherServiceTest {
         JsonNode treeJson1 = objectMapper.readTree(treeReq1.body());
         String indexContent1 = null;
         for (JsonNode entry : treeJson1.path("tree")) {
-            if ("compliance/index.json".equals(entry.path("path").asText())) {
-                indexContent1 = entry.path("content").asText();
+            if ("compliance/index.json".equals(entry.path("path").asString())) {
+                indexContent1 = entry.path("content").asString();
             }
         }
         assertThat(indexContent1).isNotNull();
@@ -427,8 +431,8 @@ class GitHubCompliancePublisherServiceTest {
         JsonNode treeJson2 = objectMapper.readTree(treeReq2.body());
         String indexContent2 = null;
         for (JsonNode entry : treeJson2.path("tree")) {
-            if ("compliance/index.json".equals(entry.path("path").asText())) {
-                indexContent2 = entry.path("content").asText();
+            if ("compliance/index.json".equals(entry.path("path").asString())) {
+                indexContent2 = entry.path("content").asString();
             }
         }
         assertThat(indexContent2).isNotNull();
@@ -685,6 +689,158 @@ class GitHubCompliancePublisherServiceTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Invalid vendorName");
         }
+    }
+
+    @Test
+    @DisplayName("Default and null-ObjectMapper constructors initialize safely")
+    void defaultAndNullObjectMapperConstructorsInitializeSafely() {
+        GitHubAuthService defaultAuth = new GitHubAuthService();
+        assertThat(defaultAuth.isPublishEnabled()).isFalse();
+        assertThatThrownBy(defaultAuth::getInstallationToken)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("disabled");
+
+        GitHubAuthService nullMapperAuth = new GitHubAuthService(null, null);
+        assertThat(nullMapperAuth.isPublishEnabled()).isFalse();
+
+        GitHubCompliancePublisherService nullMapperPublisher = new GitHubCompliancePublisherService(
+                nullMapperAuth, reportGenerator, badgeGenerator, null, null, null, null, null);
+        assertThat(nullMapperPublisher.isEnabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("fetchExistingCatalog falls back to Git Blob API when contents API omits content")
+    @SuppressWarnings("unchecked")
+    void fetchExistingCatalogFallsBackToBlobApiWhenContentOmitted() throws Exception {
+        UUID runId = UUID.randomUUID();
+        ComplianceCatalogEntry expectedEntry = new ComplianceCatalogEntry(
+                runId, "Blob Product", "blob-product", "1.0.0", "Vendor",
+                "https://example.com", "Apache-2.0", 95,
+                ColourGradientInfo.from("EMERALD", 95), 9, 10,
+                "compliance/reports/blob-product/1.0.0.json",
+                "compliance/badges/blob-product.svg",
+                "2026-10-24T12:00:00Z");
+        String existingCatalogJson = objectMapper.writeValueAsString(List.of(expectedEntry));
+        String encodedBlob = Base64.getEncoder().encodeToString(existingCatalogJson.getBytes(StandardCharsets.UTF_8));
+
+        GitHubAuthService mockAuth = Mockito.mock(GitHubAuthService.class);
+        when(mockAuth.getInstallationAccessToken()).thenReturn("ghs_mock_token");
+
+        List<String> requestedUris = new ArrayList<>();
+        HttpClient mockHttp = Mockito.mock(HttpClient.class);
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenAnswer(inv -> {
+                    HttpRequest req = inv.getArgument(0);
+                    String uri = req.uri().toString();
+                    String path = req.uri().getPath();
+                    requestedUris.add(uri);
+                    HttpResponse<String> resp = Mockito.mock(HttpResponse.class);
+                    when(resp.statusCode()).thenReturn(200);
+                    if (path.contains("/git/ref/heads/")) {
+                        when(resp.body()).thenReturn("{\"object\":{\"sha\":\"base-commit-sha\"}}");
+                    } else if (path.contains("/git/commits/")) {
+                        when(resp.body()).thenReturn("{\"tree\":{\"sha\":\"base-tree-sha\"}}");
+                    } else if (path.contains("/contents/compliance/index.json")) {
+                        when(resp.body()).thenReturn("{\"sha\":\"blob-sha-123\"}");
+                    } else if (path.endsWith("/git/blobs/blob-sha-123")) {
+                        when(resp.body()).thenReturn("{\"content\":\"" + encodedBlob + "\"}");
+                    } else {
+                        throw new AssertionError("Unexpected GitHub API request: " + uri);
+                    }
+                    return resp;
+                });
+
+        GitHubCompliancePublisherService service = new GitHubCompliancePublisherService(
+                mockAuth, reportGenerator, badgeGenerator, objectMapper, mockHttp, "https://api.github.example");
+        service.setEnabled(true);
+        service.setPublicBaseUrl("https://scimsandbox.net");
+
+        CompliancePublishRequest request = new CompliancePublishRequest(
+                runId, "Blob Product", "blob-product", "1.0.0",
+                "Vendor", "https://example.com", "Apache-2.0", 95, "EMERALD", 9, 10);
+
+        CompliancePublicationResult result = service.publish(request);
+        assertThat(result.success()).isTrue();
+        assertThat(result.reportUrl()).isEqualTo("https://scimsandbox.net/compliance/?run=" + runId);
+        assertThat(result.prUrl()).endsWith("/compliance/reports/blob-product/1.0.0.json");
+        assertThat(result.publishedAt()).isEqualTo(OffsetDateTime.parse("2026-10-24T12:00:00Z"));
+        assertThat(result.reconciledCatalogEntry()).isEqualTo(expectedEntry);
+        assertThat(result.reconciledCatalogEntry().runId()).isEqualTo(runId);
+        assertThat(result.reconciledCatalogEntry().productSlug()).isEqualTo("blob-product");
+        assertThat(result.reconciledCatalogEntry().reportPath()).isEqualTo("compliance/reports/blob-product/1.0.0.json");
+        assertThat(requestedUris).anyMatch(uri -> uri.endsWith("/git/blobs/blob-sha-123"));
+    }
+
+    @Test
+    @DisplayName("fetchExistingCatalog falls back to download_url when contents API has blank content and no blob sha")
+    @SuppressWarnings("unchecked")
+    void fetchExistingCatalogFallsBackToDownloadUrlWhenContentAndShaAbsent() throws Exception {
+        UUID runId = UUID.randomUUID();
+        ComplianceCatalogEntry expectedEntry = new ComplianceCatalogEntry(
+                runId, "Download Product", "download-product", "1.0.0", "Vendor",
+                "https://example.com", "Apache-2.0", 92,
+                ColourGradientInfo.from("TEAL_GREEN", 92), 8, 10,
+                "compliance/reports/download-product/1.0.0.json",
+                "compliance/badges/download-product.svg",
+                "2026-10-24T12:00:00Z");
+        String existingCatalogJson = objectMapper.writeValueAsString(List.of(expectedEntry));
+
+        GitHubAuthService mockAuth = Mockito.mock(GitHubAuthService.class);
+        when(mockAuth.getInstallationAccessToken()).thenReturn("ghs_mock_token");
+
+        List<String> requestedUris = new ArrayList<>();
+        HttpClient mockHttp = Mockito.mock(HttpClient.class);
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenAnswer(inv -> {
+                    String uri = ((HttpRequest) inv.getArgument(0)).uri().toString();
+                    requestedUris.add(uri);
+                    HttpResponse<String> resp = Mockito.mock(HttpResponse.class);
+                    when(resp.statusCode()).thenReturn(200);
+                    if (uri.contains("/git/ref/heads/")) {
+                        when(resp.body()).thenReturn("{\"object\":{\"sha\":\"base-commit-sha\"}}");
+                    } else if (uri.contains("/git/commits/")) {
+                        when(resp.body()).thenReturn("{\"tree\":{\"sha\":\"base-tree-sha\"}}");
+                    } else if (uri.contains("/contents/compliance/index.json")) {
+                        when(resp.body()).thenReturn("{\"content\":\"\",\"download_url\":\"https://raw.example.test/compliance/index.json\"}");
+                    } else if (uri.equals("https://raw.example.test/compliance/index.json")) {
+                        when(resp.body()).thenReturn(existingCatalogJson);
+                    } else {
+                        throw new AssertionError("Unexpected HTTP request: " + uri);
+                    }
+                    return resp;
+                });
+
+        GitHubCompliancePublisherService service = new GitHubCompliancePublisherService(
+                mockAuth, reportGenerator, badgeGenerator, objectMapper, mockHttp, "https://api.github.example");
+        service.setEnabled(true);
+        service.setPublicBaseUrl("https://scimsandbox.net");
+
+        CompliancePublishRequest request = new CompliancePublishRequest(
+                runId, "Download Product", "download-product", "1.0.0",
+                "Vendor", "https://example.com", "Apache-2.0", 92, "TEAL_GREEN", 8, 10);
+
+        CompliancePublicationResult result = service.publish(request);
+        assertThat(result.success()).isTrue();
+        assertThat(result.reportUrl()).isEqualTo("https://scimsandbox.net/compliance/?run=" + runId);
+        assertThat(result.prUrl()).endsWith("/compliance/reports/download-product/1.0.0.json");
+        assertThat(result.publishedAt()).isEqualTo(OffsetDateTime.parse("2026-10-24T12:00:00Z"));
+        assertThat(result.reconciledCatalogEntry()).isEqualTo(expectedEntry);
+        assertThat(result.reconciledCatalogEntry().runId()).isEqualTo(runId);
+        assertThat(result.reconciledCatalogEntry().productSlug()).isEqualTo("download-product");
+        assertThat(result.reconciledCatalogEntry().reportPath()).isEqualTo("compliance/reports/download-product/1.0.0.json");
+        assertThat(requestedUris).contains("https://raw.example.test/compliance/index.json");
+    }
+
+    @Test
+    @DisplayName("validateReportSchema reports clear node types for string and boolean type mismatches")
+    void validateReportSchemaDescribesStringAndBooleanMismatches() {
+        assertThatThrownBy(() -> publisherService.validateReportSchema("\"not-an-object\""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("found string");
+
+        assertThatThrownBy(() -> publisherService.validateReportSchema("true"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("found boolean");
     }
 
     private static byte[] extractPkcs1FromPkcs8(byte[] pkcs8Der) {

@@ -1,8 +1,10 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationRunPublication;
 import de.palsoftware.scim.validator.ui.model.spec.*;
@@ -91,7 +93,7 @@ public class GitHubCompliancePublisherService {
             GitHubAuthService authService,
             ComplianceReportGenerator reportGenerator,
             ComplianceBadgeGenerator badgeGenerator) {
-        this(authService, reportGenerator, badgeGenerator, new ObjectMapper(), HttpClient.newHttpClient(), null, null, null);
+        this(authService, reportGenerator, badgeGenerator, JsonMapper.builder().build(), HttpClient.newHttpClient(), null, null, null);
     }
 
     public GitHubCompliancePublisherService(
@@ -128,7 +130,7 @@ public class GitHubCompliancePublisherService {
         this.authService = authService;
         this.reportGenerator = reportGenerator;
         this.badgeGenerator = badgeGenerator;
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = objectMapper != null ? objectMapper : JsonMapper.builder().build();
         this.httpClient = httpClient != null ? httpClient : HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -522,7 +524,7 @@ public class GitHubCompliancePublisherService {
             String prBody = generatePrBody(req, publishedAt);
             JsonNode prResponse = openPullRequest(token, prTitle, branchName, branch, prBody);
             int pullNumber = prResponse.get("number").asInt();
-            String prUrl = prResponse.get("html_url").asText();
+            String prUrl = prResponse.get("html_url").asString();
 
             // Step 9: Squash-merge Pull Request
             refreshReservationHeartbeat(runId);
@@ -578,7 +580,7 @@ public class GitHubCompliancePublisherService {
                 throw new IllegalStateException("Failed to fetch base branch ref: HTTP " + response.statusCode() + " " + response.body());
             }
             JsonNode root = objectMapper.readTree(response.body());
-            return root.path("object").path("sha").asText();
+            return root.path("object").path("sha").asString("");
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while fetching base branch ref", ie);
@@ -596,7 +598,7 @@ public class GitHubCompliancePublisherService {
                 throw new IllegalStateException("Failed to fetch commit tree: HTTP " + response.statusCode() + " " + response.body());
             }
             JsonNode root = objectMapper.readTree(response.body());
-            return root.path("tree").path("sha").asText();
+            return root.path("tree").path("sha").asString("");
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while fetching commit tree", ie);
@@ -618,18 +620,18 @@ public class GitHubCompliancePublisherService {
                         + response.statusCode() + " " + response.body());
             }
             JsonNode root = objectMapper.readTree(response.body());
-            String content = root.path("content").asText(null);
+            String content = root.path("content").asString(null);
             String decodedStr = null;
             if (content != null && !content.isBlank()) {
                 byte[] decoded = Base64.getMimeDecoder().decode(content);
                 decodedStr = new String(decoded, StandardCharsets.UTF_8);
             } else {
                 // GitHub Contents API omits content for files > 1 MB; fall back to Git Blob API or download_url
-                String blobSha = root.path("sha").asText(null);
+                String blobSha = root.path("sha").asString(null);
                 if (blobSha != null && !blobSha.isBlank()) {
                     decodedStr = fetchBlobUtf8(token, blobSha);
                 } else {
-                    String downloadUrl = root.path("download_url").asText(null);
+                    String downloadUrl = root.path("download_url").asString(null);
                     if (downloadUrl != null && !downloadUrl.isBlank()) {
                         decodedStr = fetchDownloadUrlUtf8(downloadUrl);
                     }
@@ -644,9 +646,7 @@ public class GitHubCompliancePublisherService {
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while reading compliance/index.json", ie);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
+        } catch (IOException | JacksonException e) {
             throw new IllegalStateException("Error reading compliance/index.json: " + e.getMessage(), e);
         }
     }
@@ -659,7 +659,7 @@ public class GitHubCompliancePublisherService {
             throw new IllegalStateException("Failed to fetch index.json git blob (" + blobSha + "): HTTP " + response.statusCode());
         }
         JsonNode root = objectMapper.readTree(response.body());
-        String content = root.path("content").asText(null);
+        String content = root.path("content").asString(null);
         if (content == null || content.isBlank()) {
             throw new IllegalStateException("Empty content in index.json git blob (" + blobSha + ")");
         }
@@ -731,7 +731,7 @@ public class GitHubCompliancePublisherService {
                 throw new IllegalStateException("Failed to create tree: HTTP " + response.statusCode() + " " + response.body());
             }
             JsonNode root = objectMapper.readTree(response.body());
-            return root.path("sha").asText();
+            return root.path("sha").asString("");
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while creating tree", ie);
@@ -757,7 +757,7 @@ public class GitHubCompliancePublisherService {
                 throw new IllegalStateException("Failed to create commit: HTTP " + response.statusCode() + " " + response.body());
             }
             JsonNode root = objectMapper.readTree(response.body());
-            return root.path("sha").asText();
+            return root.path("sha").asString("");
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while creating commit", ie);
@@ -849,7 +849,7 @@ public class GitHubCompliancePublisherService {
             if (!merged) {
                 throw new GitHubMergeConflictException("Merge response indicated merged=false: " + response.body());
             }
-            return root.path("sha").asText();
+            return root.path("sha").asString("");
         } catch (GitHubMergeConflictException ce) {
             throw ce;
         } catch (InterruptedException ie) {
@@ -1029,7 +1029,7 @@ public class GitHubCompliancePublisherService {
                         throw new IllegalStateException("Bundled JSON Schema resource not found on classpath: " + COMPLIANCE_REPORT_SCHEMA_RESOURCE);
                     }
                     cachedComplianceReportSchema = objectMapper.readTree(in);
-                } catch (IOException e) {
+                } catch (IOException | JacksonException e) {
                     throw new IllegalStateException("Failed to load bundled JSON Schema resource " + COMPLIANCE_REPORT_SCHEMA_RESOURCE, e);
                 }
             }
@@ -1044,7 +1044,7 @@ public class GitHubCompliancePublisherService {
 
         // 1. $ref resolution
         if (schema.has("$ref")) {
-            String ref = schema.get("$ref").asText();
+            String ref = schema.get("$ref").asString();
             if (!ref.startsWith("#/")) {
                 throw new IllegalStateException("Unsupported external $ref in compliance schema: " + ref);
             }
@@ -1059,11 +1059,11 @@ public class GitHubCompliancePublisherService {
         if (schema.has("type")) {
             JsonNode typeNode = schema.get("type");
             boolean typeMatched = false;
-            if (typeNode.isTextual()) {
-                typeMatched = matchesJsonType(instance, typeNode.asText());
+            if (typeNode.isString()) {
+                typeMatched = matchesJsonType(instance, typeNode.asString());
             } else if (typeNode.isArray()) {
                 for (JsonNode allowedType : typeNode) {
-                    if (matchesJsonType(instance, allowedType.asText())) {
+                    if (matchesJsonType(instance, allowedType.asString())) {
                         typeMatched = true;
                         break;
                     }
@@ -1104,8 +1104,8 @@ public class GitHubCompliancePublisherService {
         }
 
         // 5. String validations (minLength, maxLength, pattern, format)
-        if (instance.isTextual()) {
-            String text = instance.asText();
+        if (instance.isString()) {
+            String text = instance.asString();
             int codePointLen = text.codePointCount(0, text.length());
             if (schema.has("minLength")) {
                 int minLen = schema.get("minLength").asInt();
@@ -1122,14 +1122,14 @@ public class GitHubCompliancePublisherService {
                 }
             }
             if (schema.has("pattern")) {
-                String patternStr = schema.get("pattern").asText();
+                String patternStr = schema.get("pattern").asString();
                 if (!Pattern.compile(patternStr).matcher(text).find()) {
                     throw new IllegalArgumentException(
                             "Schema validation failed at " + path + ": string '" + text + "' does not match pattern " + patternStr);
                 }
             }
             if (schema.has("format")) {
-                validateStringFormat(text, schema.get("format").asText(), path);
+                validateStringFormat(text, schema.get("format").asString(), path);
             }
         }
 
@@ -1157,7 +1157,7 @@ public class GitHubCompliancePublisherService {
             JsonNode propsNode = schema.get("properties");
             if (schema.has("required") && schema.get("required").isArray()) {
                 for (JsonNode reqNode : schema.get("required")) {
-                    String reqField = reqNode.asText();
+                    String reqField = reqNode.asString();
                     if (!instance.has(reqField) || instance.get(reqField).isMissingNode()) {
                         throw new IllegalArgumentException("Missing required property at " + path + ": " + reqField);
                     }
@@ -1166,18 +1166,14 @@ public class GitHubCompliancePublisherService {
             if (schema.has("additionalProperties")) {
                 JsonNode addProps = schema.get("additionalProperties");
                 if (addProps.isBoolean() && !addProps.asBoolean()) {
-                    Iterator<String> fieldNames = instance.fieldNames();
-                    while (fieldNames.hasNext()) {
-                        String fieldName = fieldNames.next();
+                    for (String fieldName : instance.propertyNames()) {
                         if (propsNode == null || !propsNode.has(fieldName)) {
                             throw new IllegalArgumentException(
                                     "Unknown additional property not allowed at " + path + ": " + fieldName);
                         }
                     }
                 } else if (addProps.isObject()) {
-                    Iterator<Map.Entry<String, JsonNode>> fields = instance.fields();
-                    while (fields.hasNext()) {
-                        Map.Entry<String, JsonNode> entry = fields.next();
+                    for (Map.Entry<String, JsonNode> entry : instance.properties()) {
                         if (propsNode == null || !propsNode.has(entry.getKey())) {
                             validateNodeAgainstSchema(entry.getValue(), addProps, rootSchema, path + "." + entry.getKey());
                         }
@@ -1185,9 +1181,7 @@ public class GitHubCompliancePublisherService {
                 }
             }
             if (propsNode != null && propsNode.isObject()) {
-                Iterator<Map.Entry<String, JsonNode>> fields = instance.fields();
-                while (fields.hasNext()) {
-                    Map.Entry<String, JsonNode> entry = fields.next();
+                for (Map.Entry<String, JsonNode> entry : instance.properties()) {
                     String fieldName = entry.getKey();
                     if (propsNode.has(fieldName)) {
                         validateNodeAgainstSchema(entry.getValue(), propsNode.get(fieldName), rootSchema, path + "." + fieldName);
@@ -1247,7 +1241,7 @@ public class GitHubCompliancePublisherService {
         return switch (expectedType) {
             case "object" -> instance.isObject();
             case "array" -> instance.isArray();
-            case "string" -> instance.isTextual();
+            case "string" -> instance.isString();
             case "integer" -> instance.isIntegralNumber();
             case "number" -> instance.isNumber();
             case "boolean" -> instance.isBoolean();
@@ -1260,9 +1254,9 @@ public class GitHubCompliancePublisherService {
         if (instance == null || instance.isNull()) return "null";
         if (instance.isObject()) return "object";
         if (instance.isArray()) return "array";
-        if (instance.isTextual()) return "string";
+        if (instance.isString()) return "string";
         if (instance.isIntegralNumber()) return "integer";
-        if (instance.isNumber()) return "number (" + instance.asText() + ")";
+        if (instance.isNumber()) return "number (" + instance.toString() + ")";
         if (instance.isBoolean()) return "boolean";
         return instance.getNodeType().name();
     }

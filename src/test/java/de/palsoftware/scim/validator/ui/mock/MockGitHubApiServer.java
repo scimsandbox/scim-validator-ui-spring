@@ -1,7 +1,8 @@
 package de.palsoftware.scim.validator.ui.mock;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -25,7 +26,7 @@ public class MockGitHubApiServer implements AutoCloseable {
     private final HttpServer server;
     private final int port;
     private final String baseUrl;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JsonMapper.builder().build();
     private final List<RecordedRequest> recordedRequests = new CopyOnWriteArrayList<>();
 
     // Mock State Configuration
@@ -250,8 +251,8 @@ public class MockGitHubApiServer implements AutoCloseable {
                         return;
                     }
                     JsonNode node = objectMapper.readTree(body);
-                    String ref = node.path("ref").asText();
-                    String sha = node.path("sha").asText();
+                    String ref = node.path("ref").asString("");
+                    String sha = node.path("sha").asString("");
                     sendJson(exchange, 201, Map.of(
                             "ref", ref,
                             "object", Map.of("sha", sha, "type", "commit")

@@ -1,7 +1,8 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,7 +76,7 @@ public class GitHubAuthService {
 
     @Autowired
     public GitHubAuthService() {
-        this(new ObjectMapper(), HttpClient.newBuilder()
+        this(JsonMapper.builder().build(), HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build());
     }
@@ -87,7 +88,7 @@ public class GitHubAuthService {
     }
 
     public GitHubAuthService(ObjectMapper objectMapper, HttpClient httpClient) {
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = objectMapper != null ? objectMapper : JsonMapper.builder().build();
         this.httpClient = httpClient != null ? httpClient : HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -202,7 +203,7 @@ public class GitHubAuthService {
                 try {
                     JsonNode errNode = objectMapper.readTree(response.body());
                     if (errNode.has("message")) {
-                        errorMsg += " - " + errNode.get("message").asText();
+                        errorMsg += " - " + errNode.get("message").asString();
                     }
                 } catch (Exception ignored) {
                     errorMsg += " - " + response.body();
@@ -211,8 +212,8 @@ public class GitHubAuthService {
             }
 
             JsonNode root = objectMapper.readTree(response.body());
-            String token = root.path("token").asText(null);
-            String expiresAtStr = root.path("expires_at").asText(null);
+            String token = root.path("token").asString(null);
+            String expiresAtStr = root.path("expires_at").asString(null);
 
             if (token == null || token.isBlank()) {
                 throw new IllegalStateException("GitHub installation token response missing 'token'");

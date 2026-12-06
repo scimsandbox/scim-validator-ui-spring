@@ -47,9 +47,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ByteArrayResource;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import java.net.URI;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import java.util.Collections;
 import java.util.Locale;
@@ -72,6 +72,7 @@ public class ValidationController {
     private static final String ROLE_ADMIN = "Admin";
     private static final String ROLE_USER = "User";
     private static final Pattern IPV4_SUBSTRING_PATTERN = Pattern.compile("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b");
+    private static final ObjectMapper EXPORT_OBJECT_MAPPER = JsonMapper.builder().build();
 
     private final ValidationRunService validationRunService;
     private final MgmtUserService mgmtUserService;
@@ -738,7 +739,7 @@ public class ValidationController {
     }
 
     @GetMapping(value = "/runs/{runId}/export", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Resource> exportRun(@PathVariable UUID runId, Authentication authentication) throws Exception {
+    public ResponseEntity<Resource> exportRun(@PathVariable UUID runId, Authentication authentication) {
         Object run = validationRunService.getRun(runId, actorEmail(authentication), isAdmin(authentication));
         if (run == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -748,10 +749,7 @@ public class ValidationController {
         exportData.put("run", run);
         exportData.put("tests", tests);
 
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.registerModule(new JavaTimeModule());
-        mapper.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        byte[] json = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(exportData);
+        byte[] json = EXPORT_OBJECT_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(exportData);
         
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"validation-run-" + runId + ".json\"")

@@ -1,7 +1,8 @@
 package de.palsoftware.scim.validator.ui.dto;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 
 import java.net.URLDecoder;
@@ -21,7 +22,7 @@ public record ValidationHttpExchangeView(
         String responseBody,
         OffsetDateTime createdAt) {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder().build();
 
     public String getDisplayUrl() {
         if (url == null || url.isBlank()) {
@@ -56,7 +57,7 @@ public record ValidationHttpExchangeView(
         try {
             return OBJECT_MAPPER.writerWithDefaultPrettyPrinter()
                     .writeValueAsString(OBJECT_MAPPER.readTree(body));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             return body;
         }
     }
