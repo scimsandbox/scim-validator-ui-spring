@@ -26,7 +26,7 @@ class ComplianceScoreServiceTest {
     @BeforeAll
     static void setUp() {
         catalogService = CoveredSpecCatalog.create();
-        scoreService = new ComplianceScoreService(catalogService, JsonMapper.builder().build());
+        scoreService = new ComplianceScoreService(catalogService);
     }
 
     /** Score as the service rounds it: never 100 while points are missing. */
@@ -1360,16 +1360,6 @@ class ComplianceScoreServiceTest {
         GitHubCompliancePublisherService publisher = new GitHubCompliancePublisherService(
                 null, null, null, mapper, null, null);
         publisher.validateReportSchema(reportJson);
-    }
-
-    @Test
-    @DisplayName("Null ObjectMapper falls back cleanly to a default Jackson 3 JsonMapper")
-    void nullObjectMapperConstructorUsesDefaultMapper() {
-        ComplianceScoreService serviceWithNullMapper = new ComplianceScoreService(catalogService, null);
-        ComplianceScorecardView scorecard = serviceWithNullMapper.computeScorecard(
-                createSampleRun("PASSED"), Collections.emptyList(), Collections.emptyList());
-        assertThat(scorecard).isNotNull();
-        assertThat(scorecard.coreScore()).isZero();
     }
 
     private ComplianceScorecardView createMockScorecard(int score, String status) {

@@ -3,6 +3,7 @@ package de.palsoftware.scim.validator.ui.controller;
 import de.palsoftware.scim.validator.ui.dto.ValidationProgress;
 import de.palsoftware.scim.validator.ui.dto.ValidationRunForm;
 import de.palsoftware.scim.validator.ui.dto.ValidationRunView;
+import de.palsoftware.scim.validator.ui.dto.ValidationTestResultView;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.security.TargetUrlPolicy;
 import de.palsoftware.scim.validator.ui.service.MgmtUserService;
@@ -10,6 +11,7 @@ import de.palsoftware.scim.validator.ui.service.ValidationProgressTracker;
 import de.palsoftware.scim.validator.ui.service.ValidationRunService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -22,6 +24,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
 
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -107,11 +110,11 @@ class ValidationControllerDirectTest {
     void exportRun_returnsPrettyPrintedJsonWithIsoTimestamps() throws Exception {
         UUID runId = runService.createdRun.getId();
 
-        ResponseEntity<org.springframework.core.io.Resource> response = controller.exportRun(runId, authentication);
+        ResponseEntity<Resource> response = controller.exportRun(runId, authentication);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isNotNull();
-        String json = new String(response.getBody().getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        String json = new String(response.getBody().getContentAsByteArray(), StandardCharsets.UTF_8);
         assertThat(json)
                 .contains("\"run\"")
                 .contains("\"tests\"")
@@ -295,7 +298,7 @@ class ValidationControllerDirectTest {
         }
 
         @Override
-        public List<de.palsoftware.scim.validator.ui.dto.ValidationTestResultView> getTestResults(UUID runId, String actorEmail, boolean admin) {
+        public List<ValidationTestResultView> getTestResults(UUID runId, String actorEmail, boolean admin) {
             return List.of();
         }
 

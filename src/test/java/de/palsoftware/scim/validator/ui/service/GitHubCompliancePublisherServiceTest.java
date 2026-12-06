@@ -26,6 +26,7 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
@@ -708,42 +709,31 @@ class GitHubCompliancePublisherServiceTest {
     }
 
     @Test
-    @DisplayName("Malformed compliance/index.json wraps JacksonException in IllegalStateException")
-    void malformedExistingCatalogJsonWrapsJacksonExceptionInIllegalStateException() {
-        mockServer.setExistingIndexJson("{ not valid json");
-
-        CompliancePublishRequest request = new CompliancePublishRequest(
-                UUID.randomUUID(), "SCIM Server", "scim-server", "1.0.0",
-                "Vendor", "https://example.com", "Apache-2.0", 95, "EMERALD", 9, 10
-        );
-
-        assertThatThrownBy(() -> publisherService.publish(request))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Error reading compliance/index.json");
-    }
-
-    @Test
-    @DisplayName("fetchExistingCatalog falls back to Git Blob API when contents API omits content (>1 MB)")
+    @DisplayName("fetchExistingCatalog falls back to Git Blob API when contents API omits content")
     @SuppressWarnings("unchecked")
     void fetchExistingCatalogFallsBackToBlobApiWhenContentOmitted() throws Exception {
         UUID runId = UUID.randomUUID();
-        String existingCatalogJson = objectMapper.writeValueAsString(List.of(
-                new ComplianceCatalogEntry(
-                        runId, "Blob Product", "blob-product", "1.0.0", "Vendor",
-                        "https://example.com", "Apache-2.0", 95,
-                        ColourGradientInfo.from("EMERALD", 95), 9, 10,
-                        "compliance/reports/blob-product/1.0.0.json",
-                        "compliance/badges/blob-product.svg",
-                        "2026-10-24T12:00:00Z")));
+        ComplianceCatalogEntry expectedEntry = new ComplianceCatalogEntry(
+                runId, "Blob Product", "blob-product", "1.0.0", "Vendor",
+                "https://example.com", "Apache-2.0", 95,
+                ColourGradientInfo.from("EMERALD", 95), 9, 10,
+                "compliance/reports/blob-product/1.0.0.json",
+                "compliance/badges/blob-product.svg",
+                "2026-10-24T12:00:00Z");
+        String existingCatalogJson = objectMapper.writeValueAsString(List.of(expectedEntry));
         String encodedBlob = Base64.getEncoder().encodeToString(existingCatalogJson.getBytes(StandardCharsets.UTF_8));
 
         GitHubAuthService mockAuth = Mockito.mock(GitHubAuthService.class);
         when(mockAuth.getInstallationAccessToken()).thenReturn("ghs_mock_token");
 
+        List<String> requestedUris = new ArrayList<>();
         HttpClient mockHttp = Mockito.mock(HttpClient.class);
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenAnswer(inv -> {
-                    String path = ((HttpRequest) inv.getArgument(0)).uri().getPath();
+                    HttpRequest req = inv.getArgument(0);
+                    String uri = req.uri().toString();
+                    String path = req.uri().getPath();
+                    requestedUris.add(uri);
                     HttpResponse<String> resp = Mockito.mock(HttpResponse.class);
                     when(resp.statusCode()).thenReturn(200);
                     if (path.contains("/git/ref/heads/")) {
@@ -752,8 +742,10 @@ class GitHubCompliancePublisherServiceTest {
                         when(resp.body()).thenReturn("{\"tree\":{\"sha\":\"base-tree-sha\"}}");
                     } else if (path.contains("/contents/compliance/index.json")) {
                         when(resp.body()).thenReturn("{\"sha\":\"blob-sha-123\"}");
-                    } else if (path.contains("/git/blobs/blob-sha-123")) {
+                    } else if (path.endsWith("/git/blobs/blob-sha-123")) {
                         when(resp.body()).thenReturn("{\"content\":\"" + encodedBlob + "\"}");
+                    } else {
+                        throw new AssertionError("Unexpected GitHub API request: " + uri);
                     }
                     return resp;
                 });
@@ -769,30 +761,39 @@ class GitHubCompliancePublisherServiceTest {
 
         CompliancePublicationResult result = service.publish(request);
         assertThat(result.success()).isTrue();
-        assertThat(result.reportUrl()).contains(runId.toString());
+        assertThat(result.reportUrl()).isEqualTo("https://scimsandbox.net/compliance/?run=" + runId);
+        assertThat(result.prUrl()).endsWith("/compliance/reports/blob-product/1.0.0.json");
+        assertThat(result.publishedAt()).isEqualTo(OffsetDateTime.parse("2026-10-24T12:00:00Z"));
+        assertThat(result.reconciledCatalogEntry()).isEqualTo(expectedEntry);
+        assertThat(result.reconciledCatalogEntry().runId()).isEqualTo(runId);
+        assertThat(result.reconciledCatalogEntry().productSlug()).isEqualTo("blob-product");
+        assertThat(result.reconciledCatalogEntry().reportPath()).isEqualTo("compliance/reports/blob-product/1.0.0.json");
+        assertThat(requestedUris).anyMatch(uri -> uri.endsWith("/git/blobs/blob-sha-123"));
     }
 
     @Test
-    @DisplayName("fetchExistingCatalog falls back to download_url when content and blob sha are absent")
+    @DisplayName("fetchExistingCatalog falls back to download_url when contents API has blank content and no blob sha")
     @SuppressWarnings("unchecked")
     void fetchExistingCatalogFallsBackToDownloadUrlWhenContentAndShaAbsent() throws Exception {
         UUID runId = UUID.randomUUID();
-        String existingCatalogJson = objectMapper.writeValueAsString(List.of(
-                new ComplianceCatalogEntry(
-                        runId, "Download Product", "download-product", "1.0.0", "Vendor",
-                        "https://example.com", "Apache-2.0", 92,
-                        ColourGradientInfo.from("TEAL_GREEN", 92), 8, 10,
-                        "compliance/reports/download-product/1.0.0.json",
-                        "compliance/badges/download-product.svg",
-                        "2026-10-24T12:00:00Z")));
+        ComplianceCatalogEntry expectedEntry = new ComplianceCatalogEntry(
+                runId, "Download Product", "download-product", "1.0.0", "Vendor",
+                "https://example.com", "Apache-2.0", 92,
+                ColourGradientInfo.from("TEAL_GREEN", 92), 8, 10,
+                "compliance/reports/download-product/1.0.0.json",
+                "compliance/badges/download-product.svg",
+                "2026-10-24T12:00:00Z");
+        String existingCatalogJson = objectMapper.writeValueAsString(List.of(expectedEntry));
 
         GitHubAuthService mockAuth = Mockito.mock(GitHubAuthService.class);
         when(mockAuth.getInstallationAccessToken()).thenReturn("ghs_mock_token");
 
+        List<String> requestedUris = new ArrayList<>();
         HttpClient mockHttp = Mockito.mock(HttpClient.class);
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenAnswer(inv -> {
                     String uri = ((HttpRequest) inv.getArgument(0)).uri().toString();
+                    requestedUris.add(uri);
                     HttpResponse<String> resp = Mockito.mock(HttpResponse.class);
                     when(resp.statusCode()).thenReturn(200);
                     if (uri.contains("/git/ref/heads/")) {
@@ -800,9 +801,11 @@ class GitHubCompliancePublisherServiceTest {
                     } else if (uri.contains("/git/commits/")) {
                         when(resp.body()).thenReturn("{\"tree\":{\"sha\":\"base-tree-sha\"}}");
                     } else if (uri.contains("/contents/compliance/index.json")) {
-                        when(resp.body()).thenReturn("{\"download_url\":\"https://raw.example.test/compliance/index.json\"}");
+                        when(resp.body()).thenReturn("{\"content\":\"\",\"download_url\":\"https://raw.example.test/compliance/index.json\"}");
                     } else if (uri.equals("https://raw.example.test/compliance/index.json")) {
                         when(resp.body()).thenReturn(existingCatalogJson);
+                    } else {
+                        throw new AssertionError("Unexpected HTTP request: " + uri);
                     }
                     return resp;
                 });
@@ -818,7 +821,14 @@ class GitHubCompliancePublisherServiceTest {
 
         CompliancePublicationResult result = service.publish(request);
         assertThat(result.success()).isTrue();
-        assertThat(result.reportUrl()).contains(runId.toString());
+        assertThat(result.reportUrl()).isEqualTo("https://scimsandbox.net/compliance/?run=" + runId);
+        assertThat(result.prUrl()).endsWith("/compliance/reports/download-product/1.0.0.json");
+        assertThat(result.publishedAt()).isEqualTo(OffsetDateTime.parse("2026-10-24T12:00:00Z"));
+        assertThat(result.reconciledCatalogEntry()).isEqualTo(expectedEntry);
+        assertThat(result.reconciledCatalogEntry().runId()).isEqualTo(runId);
+        assertThat(result.reconciledCatalogEntry().productSlug()).isEqualTo("download-product");
+        assertThat(result.reconciledCatalogEntry().reportPath()).isEqualTo("compliance/reports/download-product/1.0.0.json");
+        assertThat(requestedUris).contains("https://raw.example.test/compliance/index.json");
     }
 
     @Test

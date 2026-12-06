@@ -1,14 +1,11 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
 import de.palsoftware.scim.validator.ui.model.spec.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -75,16 +72,9 @@ public class ComplianceScoreService {
     );
 
     private final SpecCatalogService specCatalogService;
-    private final ObjectMapper objectMapper;
 
     public ComplianceScoreService(SpecCatalogService specCatalogService) {
-        this(specCatalogService, JsonMapper.builder().build());
-    }
-
-    @Autowired
-    public ComplianceScoreService(SpecCatalogService specCatalogService, @Autowired(required = false) ObjectMapper objectMapper) {
         this.specCatalogService = specCatalogService;
-        this.objectMapper = objectMapper != null ? objectMapper : JsonMapper.builder().build();
     }
 
     /**

@@ -1,6 +1,5 @@
 package de.palsoftware.scim.validator.ui.service;
 
-import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
 import de.palsoftware.scim.validator.ui.model.ValidationRun;
 import de.palsoftware.scim.validator.ui.model.ValidationTestResult;
@@ -35,7 +34,7 @@ public class ComplianceScoreServiceChallengerTest {
     @BeforeAll
     static void setUp() {
         catalogService = CoveredSpecCatalog.create();
-        scoreService = new ComplianceScoreService(catalogService, JsonMapper.builder().build());
+        scoreService = new ComplianceScoreService(catalogService);
     }
 
     private static ValidationRun createRun(String status) {
