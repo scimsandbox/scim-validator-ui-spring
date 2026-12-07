@@ -14,6 +14,7 @@ import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -81,7 +82,10 @@ public class SpecCatalogServiceChallengerTest {
             @Override
             public Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
                 if (name.startsWith("de.palsoftware.scim.validator.specs.") ||
-                    name.equals("de.palsoftware.scim.validator.base.ScimBaseSpec")) {
+                    name.equals("de.palsoftware.scim.validator.base.ScimBaseSpec") ||
+                    name.startsWith("de.palsoftware.scim.validator.base.ScimBaseSpec$") ||
+                    name.equals("de.palsoftware.scim.validator.base.Rfc9967BaseSpec") ||
+                    name.startsWith("de.palsoftware.scim.validator.base.Rfc9967BaseSpec$")) {
                     Class<?> alreadyLoaded = findLoadedClass(name);
                     if (alreadyLoaded != null) {
                         return alreadyLoaded;
@@ -105,47 +109,10 @@ public class SpecCatalogServiceChallengerTest {
             }
         }
 
-        @Test
-        @DisplayName("INVARIANT: Class.forName with initialize=true loads safely without eager ScimBaseSpec bootstrap when unconfigured")
-        void testInitializeTrue_LoadsSafelyWithoutEagerBootstrap() {
-            IsolatedSpecClassLoader isolatedCl = new IsolatedSpecClassLoader(getClass().getClassLoader());
-            String specClassName = anySpecClassName();
-
-            // Since scim-validator 0.1.5, ScimBaseSpec initializes configuration lazily rather than
-            // inside <clinit>, so initializing a spec class in an unconfigured environment succeeds cleanly.
-            assertThatCode(() -> {
-                Class<?> clazz = Class.forName(specClassName, true, isolatedCl);
-                assertThat(clazz).isNotNull();
-                assertThat(clazz.getName()).isEqualTo(specClassName);
-
-                Method[] methods = clazz.getDeclaredMethods();
-                assertThat(methods).isNotEmpty();
-
-                boolean foundFeatureMetadata = false;
-                for (Method m : methods) {
-                    if (m.isAnnotationPresent(org.spockframework.runtime.model.FeatureMetadata.class)) {
-                        foundFeatureMetadata = true;
-                        org.spockframework.runtime.model.FeatureMetadata feature =
-                                m.getAnnotation(org.spockframework.runtime.model.FeatureMetadata.class);
-                        assertThat(feature.name()).isNotBlank();
-                    }
-                }
-                assertThat(foundFeatureMetadata).isTrue();
-            }).doesNotThrowAnyException();
-        }
-
-        @Test
-        @DisplayName("INVARIANT: Class.forName with initialize=false safely introspects annotations without triggering <clinit>")
-        void testInitializeFalse_LoadsSafelyWithoutCrash() throws Exception {
-            IsolatedSpecClassLoader isolatedCl = new IsolatedSpecClassLoader(getClass().getClassLoader());
-            String specClassName = anySpecClassName();
-
-            // With initialize = false, bytecode is loaded without executing <clinit>
-            Class<?> clazz = Class.forName(specClassName, false, isolatedCl);
+        private void assertSpecIntrospectable(Class<?> clazz, String expectedClassName) {
             assertThat(clazz).isNotNull();
-            assertThat(clazz.getName()).isEqualTo(specClassName);
+            assertThat(clazz.getName()).isEqualTo(expectedClassName);
 
-            // Methods and annotations can be inspected without triggering class initialization
             Method[] methods = clazz.getDeclaredMethods();
             assertThat(methods).isNotEmpty();
 
@@ -159,6 +126,46 @@ public class SpecCatalogServiceChallengerTest {
                 }
             }
             assertThat(foundFeatureMetadata).isTrue();
+        }
+
+        @Test
+        @DisplayName("INVARIANT: Class.forName with initialize=true loads safely without eager ScimBaseSpec bootstrap when unconfigured")
+        void testInitializeTrue_LoadsSafelyWithoutEagerBootstrap() throws Exception {
+            IsolatedSpecClassLoader isolatedCl = new IsolatedSpecClassLoader(getClass().getClassLoader());
+            String specClassName = anySpecClassName();
+
+            // Since scim-validator 0.1.5, ScimBaseSpec initializes configuration lazily rather than
+            // inside <clinit>, so initializing a spec class in an unconfigured environment succeeds cleanly.
+            Class<?> clazz = Class.forName(specClassName, true, isolatedCl);
+            assertSpecIntrospectable(clazz, specClassName);
+
+            // Prove that the isolated ScimBaseSpec was initialized without eagerly configuring state
+            // or registering/bootstrapping any ScimBootstrapProvider during <clinit>.
+            Class<?> isolatedBaseSpec = isolatedCl.loadClass("de.palsoftware.scim.validator.base.ScimBaseSpec");
+            assertThat(isolatedBaseSpec.getClassLoader()).isSameAs(isolatedCl);
+            assertThat(isolatedBaseSpec.isAssignableFrom(clazz)).isTrue();
+
+            Field stateField = isolatedBaseSpec.getDeclaredField("STATE");
+            stateField.setAccessible(true);
+            ThreadLocal<?> stateThreadLocal = (ThreadLocal<?>) stateField.get(null);
+            assertThat(stateThreadLocal).isNotNull();
+            assertThat(stateThreadLocal.get()).isNull();
+
+            Field providersField = isolatedBaseSpec.getDeclaredField("REGISTERED_BOOTSTRAP_PROVIDERS");
+            providersField.setAccessible(true);
+            List<?> registeredProviders = (List<?>) providersField.get(null);
+            assertThat(registeredProviders).isEmpty();
+        }
+
+        @Test
+        @DisplayName("INVARIANT: Class.forName with initialize=false safely introspects annotations without triggering <clinit>")
+        void testInitializeFalse_LoadsSafelyWithoutCrash() throws Exception {
+            IsolatedSpecClassLoader isolatedCl = new IsolatedSpecClassLoader(getClass().getClassLoader());
+            String specClassName = anySpecClassName();
+
+            // With initialize = false, bytecode is loaded without executing <clinit>
+            Class<?> clazz = Class.forName(specClassName, false, isolatedCl);
+            assertSpecIntrospectable(clazz, specClassName);
         }
 
         @Test
