@@ -1,5 +1,13 @@
 package de.palsoftware.scim.validator.ui.model.spec;
 
+/**
+ * Evaluation summary for a single optional SCIM capability.
+ *
+ * <p>When the capability is supported ({@link CapabilitySupportLevel#SUPPORTED_COMPLIANT} or
+ * {@link CapabilitySupportLevel#SUPPORTED_PARTIAL}), {@code totalTests} and {@code abortedTests}
+ * reflect applicable (optional-abort-excluded) counts used for {@code passRate}. When
+ * {@link CapabilitySupportLevel#UNSUPPORTED}, they retain the raw catalog counts.</p>
+ */
 public record CapabilityStatus(
         String capability,
         String displayName,

@@ -465,21 +465,15 @@ public class ComplianceScoreService {
     }
 
     private static boolean isOptionalRequirement(SpecRequirement req) {
-        return "optional".equalsIgnoreCase(req.disposition()) || req.isMayOrOptional();
+        return req != null && ("optional".equalsIgnoreCase(req.disposition()) || req.isMayOrOptional());
     }
 
     private boolean isOptionalCapabilityTest(String tid, Map<String, SpecRequirement> catalog) {
-        List<String> refIds = specCatalogService.getTestMapping(tid)
+        return specCatalogService.getTestMapping(tid)
                 .map(TestSpecMapping::specRefs)
                 .filter(refs -> !refs.isEmpty())
-                .orElseGet(() -> List.of(tid));
-        for (String refId : refIds) {
-            SpecRequirement req = catalog.get(refId);
-            if (req == null || !isOptionalRequirement(req)) {
-                return false;
-            }
-        }
-        return true;
+                .map(refs -> refs.stream().allMatch(refId -> isOptionalRequirement(catalog.get(refId))))
+                .orElse(false);
     }
 
     private Map<String, CapabilityStatus> evaluateCapabilities(
@@ -492,6 +486,19 @@ public class ComplianceScoreService {
         return result;
     }
 
+    /**
+     * Evaluates a single optional capability against the recorded test results.
+     *
+     * <p>When the capability is active ({@code executed > 0}), optional-subfeature aborts are
+     * excluded from the effective denominator ({@code totalTests} / {@code abortedTests}),
+     * aligning capability scoring with {@link #computeScorecard}'s requirement-level
+     * {@link #isOptionalRequirement(SpecRequirement)} rule. Because all non-{@code na}
+     * optional-capability requirements in the shipped catalog currently carry
+     * {@code disposition: "optional"}, any {@code ABORTED}/{@code SKIPPED} test in an active
+     * capability is excluded and only {@code FAILED} or missing/unexecuted tests keep an active
+     * capability {@link CapabilitySupportLevel#SUPPORTED_PARTIAL}; {@link CapabilitySupportLevel#UNSUPPORTED}
+     * capabilities keep their raw catalog {@code totalTests} and {@code abortedTests} counts.</p>
+     */
     private CapabilityStatus evaluateCapability(
             String cap,
             Map<String, ValidationTestResult> resultsByTestId,

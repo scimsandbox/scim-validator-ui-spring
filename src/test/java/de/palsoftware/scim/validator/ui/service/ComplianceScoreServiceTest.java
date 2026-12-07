@@ -1,5 +1,6 @@
 package de.palsoftware.scim.validator.ui.service;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import de.palsoftware.scim.validator.ui.model.ValidationHttpExchange;
@@ -1263,38 +1264,37 @@ class ComplianceScoreServiceTest {
     }
 
     @Test
-    @DisplayName("Active capability with optional-disposition or direct-ID fallback aborted tests is SUPPORTED_COMPLIANT (100%)")
+    @DisplayName("Active capability with optional-disposition ABORTED and SKIPPED tests is SUPPORTED_COMPLIANT (100%)")
     void testActiveCapability_OptionalDispositionAbort_IsSupportedCompliant() {
         SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
         SpecRequirement patchPass = new SpecRequirement(
                 "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH basic", "", "patch", "optional");
         SpecRequirement patchOptAbort = new SpecRequirement(
                 "RFC7644-3.5.2-opt", "7644", "3.5.2", "", "MUST", "PATCH optional immutable", "", "patch", "optional");
-        SpecRequirement patchFallbackOpt = new SpecRequirement(
-                "RFC7644-3.5.2-fallback", "7644", "3.5.2", "", "MUST", "PATCH fallback optional", "", "patch", "optional");
+        SpecRequirement patchOptSkip = new SpecRequirement(
+                "RFC7644-3.5.2-skip", "7644", "3.5.2", "", "MUST", "PATCH optional skipped", "", "patch", "optional");
 
         Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
         reqMap.put(patchPass.id(), patchPass);
         reqMap.put(patchOptAbort.id(), patchOptAbort);
-        reqMap.put(patchFallbackOpt.id(), patchFallbackOpt);
+        reqMap.put(patchOptSkip.id(), patchOptSkip);
         when(mockCatalog.getRequirements()).thenReturn(reqMap);
         reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
 
         when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PATCH_PASS"));
         when(mockCatalog.getTestsForRequirement(patchOptAbort.id())).thenReturn(List.of("T_PATCH_OPT"));
-        when(mockCatalog.getTestsForRequirement(patchFallbackOpt.id())).thenReturn(List.of(patchFallbackOpt.id()));
+        when(mockCatalog.getTestsForRequirement(patchOptSkip.id())).thenReturn(List.of("T_PATCH_SKIP"));
 
         when(mockCatalog.getTestMapping("T_PATCH_PASS")).thenReturn(Optional.of(new TestSpecMapping(
                 "T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "Spec", 1, List.of("patch"), List.of(patchPass.id()))));
         when(mockCatalog.getTestMapping("T_PATCH_OPT")).thenReturn(Optional.of(new TestSpecMapping(
                 "T_PATCH_OPT", "T_PATCH_OPT: Patch optional", "Spec", 2, List.of("patch"), List.of(patchOptAbort.id()))));
-        // Empty specRefs triggers fallback to catalog.get(tid)
-        when(mockCatalog.getTestMapping(patchFallbackOpt.id())).thenReturn(Optional.of(new TestSpecMapping(
-                patchFallbackOpt.id(), patchFallbackOpt.id() + ": Fallback", "Spec", 3, List.of("patch"), List.of())));
+        when(mockCatalog.getTestMapping("T_PATCH_SKIP")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_SKIP", "T_PATCH_SKIP: Patch skipped", "Spec", 3, List.of("patch"), List.of(patchOptSkip.id()))));
 
         for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
             if ("patch".equals(cap)) {
-                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_PATCH_PASS", "T_PATCH_OPT", patchFallbackOpt.id()));
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_PATCH_PASS", "T_PATCH_OPT", "T_PATCH_SKIP"));
             } else {
                 when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
             }
@@ -1304,7 +1304,7 @@ class ComplianceScoreServiceTest {
         ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PASSED"), List.of(
                 createTestResult("T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "SUCCESS"),
                 createTestResult("T_PATCH_OPT", "T_PATCH_OPT: Patch optional", "ABORTED"),
-                createTestResult(patchFallbackOpt.id(), patchFallbackOpt.id() + ": Fallback", "SKIPPED")
+                createTestResult("T_PATCH_SKIP", "T_PATCH_SKIP: Patch skipped", "SKIPPED")
         ), Collections.emptyList());
 
         CapabilityStatus patchStatus = scorecard.capabilities().stream()
@@ -1318,6 +1318,214 @@ class ComplianceScoreServiceTest {
         assertThat(patchStatus.abortedTests()).isZero();
         assertThat(scorecard.compliantCapabilitiesCount()).isEqualTo(1);
         assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Active capability fails closed when aborted test has empty specRefs or missing mapping even if ID equals an optional requirement ID")
+    void testActiveCapability_UnmappedOrEmptySpecRefsMatchingOptionalReqId_FailsClosed() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement patchPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH basic", "", "patch", "optional");
+        SpecRequirement patchEmptyRefs = new SpecRequirement(
+                "RFC7644-3.5.2-empty-refs", "7644", "3.5.2", "", "MUST", "PATCH empty refs", "", "patch", "optional");
+        SpecRequirement patchNoMapping = new SpecRequirement(
+                "RFC7644-3.5.2-no-mapping", "7644", "3.5.2", "", "MAY", "PATCH no mapping", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(patchPass.id(), patchPass);
+        reqMap.put(patchEmptyRefs.id(), patchEmptyRefs);
+        reqMap.put(patchNoMapping.id(), patchNoMapping);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PATCH_PASS"));
+        when(mockCatalog.getTestsForRequirement(patchEmptyRefs.id())).thenReturn(List.of());
+        when(mockCatalog.getTestsForRequirement(patchNoMapping.id())).thenReturn(List.of());
+
+        when(mockCatalog.getTestMapping("T_PATCH_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "Spec", 1, List.of("patch"), List.of(patchPass.id()))));
+        // Test IDs intentionally collide with optional requirement IDs in catalog, but have empty specRefs or no mapping
+        when(mockCatalog.getTestMapping(patchEmptyRefs.id())).thenReturn(Optional.of(new TestSpecMapping(
+                patchEmptyRefs.id(), patchEmptyRefs.id() + ": Empty specRefs", "Spec", 2, List.of("patch"), List.of())));
+        when(mockCatalog.getTestMapping(patchNoMapping.id())).thenReturn(Optional.empty());
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap))
+                        .thenReturn(List.of("T_PATCH_PASS", patchEmptyRefs.id(), patchNoMapping.id()));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PARTIAL"), List.of(
+                createTestResult("T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "SUCCESS"),
+                createTestResult(patchEmptyRefs.id(), patchEmptyRefs.id() + ": Empty specRefs", "ABORTED"),
+                createTestResult(patchNoMapping.id(), patchNoMapping.id() + ": Missing mapping", "SKIPPED")
+        ), Collections.emptyList());
+
+        CapabilityStatus patchStatus = scorecard.capabilities().stream()
+                .filter(c -> "patch".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(patchStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_PARTIAL);
+        assertThat(patchStatus.isSupported()).isTrue();
+        assertThat(patchStatus.totalTests()).isEqualTo(3);
+        assertThat(patchStatus.executedTests()).isEqualTo(1);
+        assertThat(patchStatus.passedTests()).isEqualTo(1);
+        assertThat(patchStatus.failedTests()).isZero();
+        assertThat(patchStatus.abortedTests()).isEqualTo(2);
+        assertThat(scorecard.compliantCapabilitiesCount()).isZero();
+        assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Active capability with SUCCESS, FAILED, and optional ABORTED remains SUPPORTED_PARTIAL with 50% passRate on effective denominator")
+    void testActiveCapability_OptionalAbortWithFailedTest_RemainsSupportedPartialWithEffectiveDenominator() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement patchPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH pass", "", "patch", "optional");
+        SpecRequirement patchFail = new SpecRequirement(
+                "RFC7644-3.5.2-fail", "7644", "3.5.2", "", "MUST", "PATCH fail", "", "patch", "optional");
+        SpecRequirement patchOptAbort = new SpecRequirement(
+                "RFC7644-3.5.2-opt", "7644", "3.5.2", "", "MUST", "PATCH optional abort", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(patchPass.id(), patchPass);
+        reqMap.put(patchFail.id(), patchFail);
+        reqMap.put(patchOptAbort.id(), patchOptAbort);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PATCH_PASS"));
+        when(mockCatalog.getTestsForRequirement(patchFail.id())).thenReturn(List.of("T_PATCH_FAIL"));
+        when(mockCatalog.getTestsForRequirement(patchOptAbort.id())).thenReturn(List.of("T_PATCH_OPT"));
+
+        when(mockCatalog.getTestMapping("T_PATCH_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_PASS", "T_PATCH_PASS: Patch pass", "Spec", 1, List.of("patch"), List.of(patchPass.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_FAIL")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_FAIL", "T_PATCH_FAIL: Patch fail", "Spec", 2, List.of("patch"), List.of(patchFail.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_OPT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_OPT", "T_PATCH_OPT: Patch opt abort", "Spec", 3, List.of("patch"), List.of(patchOptAbort.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap))
+                        .thenReturn(List.of("T_PATCH_PASS", "T_PATCH_FAIL", "T_PATCH_OPT"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("FAILED"), List.of(
+                createTestResult("T_PATCH_PASS", "T_PATCH_PASS: Patch pass", "SUCCESS"),
+                createTestResult("T_PATCH_FAIL", "T_PATCH_FAIL: Patch fail", "FAILED"),
+                createTestResult("T_PATCH_OPT", "T_PATCH_OPT: Patch opt abort", "ABORTED")
+        ), Collections.emptyList());
+
+        CapabilityStatus patchStatus = scorecard.capabilities().stream()
+                .filter(c -> "patch".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(patchStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_PARTIAL);
+        assertThat(patchStatus.isSupported()).isTrue();
+        assertThat(patchStatus.totalTests()).isEqualTo(2);
+        assertThat(patchStatus.executedTests()).isEqualTo(2);
+        assertThat(patchStatus.passedTests()).isEqualTo(1);
+        assertThat(patchStatus.failedTests()).isEqualTo(1);
+        assertThat(patchStatus.abortedTests()).isZero();
+        assertThat(patchStatus.passRate()).isEqualTo(50.0);
+        assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+        assertThat(scorecard.compliantCapabilitiesCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("compliance-report-v1 serializes effective capability counts as SUPPORTED_COMPLIANT while preserving ABORTED testResults and passing schema validation")
+    void testOptionalCapabilityAbort_SerializedReportAndSchemaValidation() throws Exception {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement coreReq = new SpecRequirement(
+                "RFC7644-3.1-core", "7644", "3.1", "", "MUST", "Core req", "", "core", "tested");
+        SpecRequirement patchPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH basic", "", "patch", "optional");
+        SpecRequirement patchOptAbort = new SpecRequirement(
+                "RFC7644-3.5.2-opt", "7644", "3.5.2", "", "MUST", "PATCH optional immutable", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(coreReq.id(), coreReq);
+        reqMap.put(patchPass.id(), patchPass);
+        reqMap.put(patchOptAbort.id(), patchOptAbort);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(coreReq.id())).thenReturn(List.of("T_CORE"));
+        when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PATCH_PASS"));
+        when(mockCatalog.getTestsForRequirement(patchOptAbort.id())).thenReturn(List.of("T_PATCH_OPT"));
+
+        when(mockCatalog.getTestMapping("T_CORE")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_CORE", "T_CORE: Core", "Spec", 1, List.of("core"), List.of(coreReq.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "Spec", 2, List.of("patch"), List.of(patchPass.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_OPT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_OPT", "T_PATCH_OPT: Patch optional immutable", "Spec", 3, List.of("patch"), List.of(patchOptAbort.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_PATCH_PASS", "T_PATCH_OPT"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ValidationRun run = createSampleRun("PASSED");
+        java.lang.reflect.Field idField = ValidationRun.class.getDeclaredField("id");
+        idField.setAccessible(true);
+        idField.set(run, UUID.randomUUID());
+
+        List<ValidationTestResult> results = List.of(
+                createTestResult("T_CORE", "T_CORE: Core", "SUCCESS"),
+                createTestResult("T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "SUCCESS"),
+                createTestResult("T_PATCH_OPT", "T_PATCH_OPT: Patch optional immutable", "ABORTED")
+        );
+
+        ComplianceScorecardView scorecard = customService.computeScorecard(run, results, Collections.emptyList());
+        SanitizedComplianceReport report = ComplianceReportGenerator.buildSanitizedReport(run, null, scorecard, results);
+
+        ObjectMapper mapper = JsonMapper.builder().build();
+        String reportJson = mapper.writeValueAsString(report);
+        JsonNode root = mapper.readTree(reportJson);
+
+        JsonNode patchNode = null;
+        for (JsonNode capNode : root.path("scorecard").path("capabilities")) {
+            if ("patch".equals(capNode.path("capability").asString())) {
+                patchNode = capNode;
+                break;
+            }
+        }
+        assertThat(patchNode).isNotNull();
+        assertThat(patchNode.path("status").asString()).isEqualTo("SUPPORTED_COMPLIANT");
+        assertThat(patchNode.path("totalTests").asInt()).isEqualTo(1);
+        assertThat(patchNode.path("executedTests").asInt()).isEqualTo(1);
+        assertThat(patchNode.path("passedTests").asInt()).isEqualTo(1);
+        assertThat(patchNode.path("failedTests").asInt()).isZero();
+        assertThat(patchNode.path("abortedTests").asInt()).isZero();
+        assertThat(patchNode.path("passRate").asDouble()).isEqualTo(100.0);
+        assertThat(patchNode.path("isSupported").asBoolean()).isTrue();
+
+        assertThat(root.path("scorecard").path("capabilitySummary").path("compliantCount").asInt()).isEqualTo(1);
+        assertThat(root.path("scorecard").path("capabilitySummary").path("supportedCount").asInt()).isEqualTo(1);
+
+        JsonNode abortedTestNode = null;
+        for (JsonNode testNode : root.path("testResults")) {
+            if ("T_PATCH_OPT".equals(testNode.path("testId").asString())) {
+                abortedTestNode = testNode;
+                break;
+            }
+        }
+        assertThat(abortedTestNode).isNotNull();
+        assertThat(abortedTestNode.path("status").asString()).isEqualTo("ABORTED");
+
+        GitHubCompliancePublisherService publisher = new GitHubCompliancePublisherService(
+                null, null, null, mapper, null, null);
+        publisher.validateReportSchema(reportJson);
     }
 
     @Test

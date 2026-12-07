@@ -538,18 +538,20 @@ class ValidationControllerTemplateTest {
                                 .andExpect(status().isOk())
                                 .andReturn().getResponse().getContentAsString();
 
-                org.assertj.core.api.Assertions.assertThat(html)
-                                .contains("data-status=\"ABORTED\"")
-                                .contains("status-badge status-aborted")
-                                .contains(">SKIPPED</span>")
-                                .contains("Skipped:")
-                                .contains("Stack Trace (Skipped):")
-                                .contains("Error:")
-                                .contains("Stack Trace:")
+                String normalizedHtml = html.replaceAll("\\s+", " ");
+                org.assertj.core.api.Assertions.assertThat(normalizedHtml)
+                                .contains("<tr data-status=\"ABORTED\">")
+                                .contains("<span class=\"status-badge status-aborted\" data-status=\"ABORTED\">SKIPPED</span>")
+                                .contains(">Skipped:</strong>")
+                                .contains(">Stack Trace (Skipped):</strong>")
+                                .contains(">Error:</strong>")
+                                .contains(">Stack Trace:</strong>")
+                                .contains("<span class=\"status-badge status-excluded\">2 Excluded / Skipped</span>")
                                 .contains("filterMatrixByStatus('EXCLUDED_CAPABILITY', this)\">Excluded / Skipped</button>")
-                                .contains("data-status=\"EXCLUDED_CAPABILITY\"")
-                                .contains("title=\"Skipped: optional capability or requirement precondition not applicable on this target\">SKIPPED</span>")
-                                .contains("title=\"Excluded: optional capability not supported or non-testable prose\">EXCLUDED</span>")
+                                .contains("<tr id=\"req-RFC7644-3.5.2-0cc87d\" data-rfc=\"7644\" data-status=\"EXCLUDED_CAPABILITY\">")
+                                .contains("<span class=\"status-badge status-skipped\" title=\"Skipped: optional capability or requirement precondition not applicable on this target\">SKIPPED</span>")
+                                .contains("<tr id=\"req-RFC7643-4.1.1-na\" data-rfc=\"7643\" data-status=\"EXCLUDED_CAPABILITY\">")
+                                .contains("<span class=\"status-badge status-excluded\" title=\"Excluded: optional capability not supported or non-testable prose\">EXCLUDED</span>")
                                 .doesNotContain(">ABORTED</span>")
                                 .doesNotContain("Stack Trace (Aborted):");
         }
