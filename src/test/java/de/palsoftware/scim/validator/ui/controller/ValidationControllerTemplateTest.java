@@ -433,6 +433,128 @@ class ValidationControllerTemplateTest {
         }
 
         @Test
+        void detailRendersAbortedTestsAndSkippedOptionalRequirementsAsSkipped() throws Exception {
+                UUID runId = UUID.randomUUID();
+                ValidationRun runEntity = new ValidationRun();
+                runEntity.setName("Skipped Label Alignment Run");
+                runEntity.setStatus("PASSED");
+
+                OffsetDateTime started = OffsetDateTime.parse("2026-03-14T12:00:00Z");
+                OffsetDateTime finished = OffsetDateTime.parse("2026-03-14T12:00:01Z");
+                var passedTest = new de.palsoftware.scim.validator.ui.dto.ValidationTestResultView(
+                                UUID.randomUUID(),
+                                "specs.Rfc7644PatchSpec",
+                                "RFC7644-3.5.2-pass",
+                                "RFC7644-3.5.2-pass: Basic PATCH add",
+                                "SUCCESS",
+                                null,
+                                null,
+                                started,
+                                finished,
+                                List.of());
+                var abortedTest = new de.palsoftware.scim.validator.ui.dto.ValidationTestResultView(
+                                UUID.randomUUID(),
+                                "specs.Rfc7644PatchSpec",
+                                "RFC7644-3.5.2-0cc87d",
+                                "RFC7644-3.5.2-0cc87d: PATCH add on unset immutable attribute",
+                                "ABORTED",
+                                "Server declares no optional single-valued immutable attribute",
+                                "org.opentest4j.TestAbortedException: skipped precondition",
+                                started,
+                                finished,
+                                List.of());
+                var failedTest = new de.palsoftware.scim.validator.ui.dto.ValidationTestResultView(
+                                UUID.randomUUID(),
+                                "specs.Rfc7644CoreSpec",
+                                "RFC7644-3.1-fail",
+                                "RFC7644-3.1-fail: Failed assertion sample",
+                                "FAILED",
+                                "Expected HTTP 201",
+                                "AssertionError: Expected 201",
+                                started,
+                                finished,
+                                List.of());
+
+                when(validationRunService.getRun(eq(runId), anyString(), anyBoolean()))
+                                .thenReturn(new ValidationRunView(
+                                                runId,
+                                                "Skipped Label Alignment Run",
+                                                "https://example.test/scim/v2",
+                                                started,
+                                                "PARTIAL",
+                                                "user@example.com",
+                                                3,
+                                                1,
+                                                1));
+                when(validationRunService.getTestResults(eq(runId), anyString(), anyBoolean()))
+                                .thenReturn(List.of(passedTest, abortedTest, failedTest));
+                when(validationRunService.getRunEntity(eq(runId), anyString(), anyBoolean())).thenReturn(runEntity);
+                when(validationRunService.getRawTestResults(eq(runId))).thenReturn(List.of());
+                when(validationRunService.getRawExchanges(eq(runId))).thenReturn(List.of());
+
+                RequirementTraceResult compliantReq = new RequirementTraceResult(
+                                "RFC7644-3.5.2-pass", "7644", "3.5.2", "Basic PATCH add", "MUST", 3, "patch",
+                                true, 1, 1, 1, 0, 0, 3.0, "COMPLIANT", List.of("RFC7644-3.5.2-pass"));
+                RequirementTraceResult skippedOptionalReq = new RequirementTraceResult(
+                                "RFC7644-3.5.2-0cc87d", "7644", "3.5.2", "PATCH add on unset immutable attribute", "MAY", 1, "patch",
+                                false, 1, 0, 0, 0, 1, 0.0, "EXCLUDED_CAPABILITY", List.of("RFC7644-3.5.2-0cc87d"));
+                RequirementTraceResult excludedProseReq = new RequirementTraceResult(
+                                "RFC7643-4.1.1-na", "7643", "4.1.1", "Non-testable prose requirement", "SHOULD", 2, "core",
+                                false, 0, 0, 0, 0, 0, 0.0, "EXCLUDED_CAPABILITY", List.of());
+
+                NormativeBreakdown mustBreakdown = new NormativeBreakdown("MUST", 3, 1, 1, 0, 0, 3.0, 3.0, 100);
+                NormativeBreakdown shouldBreakdown = new NormativeBreakdown("SHOULD", 2, 0, 0, 0, 0, 0.0, 0.0, 0);
+                NormativeBreakdown mayBreakdown = new NormativeBreakdown("MAY", 1, 0, 0, 0, 0, 0.0, 0.0, 0);
+                ComplianceScorecardView scorecard = new ComplianceScorecardView(
+                                runId,
+                                "Skipped Label Alignment Run",
+                                "https://example.test/scim/v2",
+                                started,
+                                "PARTIAL",
+                                100,
+                                ColourGradient.EMERALD,
+                                true,
+                                null,
+                                mustBreakdown,
+                                shouldBreakdown,
+                                mayBreakdown,
+                                List.of(),
+                                1,
+                                1,
+                                10,
+                                3,
+                                1,
+                                2,
+                                0,
+                                java.util.Map.of(),
+                                List.of(compliantReq, skippedOptionalReq, excludedProseReq));
+                when(complianceScoreService.computeScorecard(eq(runEntity), eq(List.of()), eq(List.of())))
+                                .thenReturn(scorecard);
+
+                String html = mockMvc.perform(get("/validator-ui/runs/{runId}", runId)
+                                .contextPath("/validator-ui")
+                                .requestAttr("_csrf", CSRF_TOKEN)
+                                .principal(new TestingAuthenticationToken("user@example.com", "n/a")))
+                                .andExpect(status().isOk())
+                                .andReturn().getResponse().getContentAsString();
+
+                org.assertj.core.api.Assertions.assertThat(html)
+                                .contains("data-status=\"ABORTED\"")
+                                .contains("status-badge status-aborted")
+                                .contains(">SKIPPED</span>")
+                                .contains("Skipped:")
+                                .contains("Stack Trace (Skipped):")
+                                .contains("Error:")
+                                .contains("Stack Trace:")
+                                .contains("filterMatrixByStatus('EXCLUDED_CAPABILITY', this)\">Excluded / Skipped</button>")
+                                .contains("data-status=\"EXCLUDED_CAPABILITY\"")
+                                .contains("title=\"Skipped: optional capability or requirement precondition not applicable on this target\">SKIPPED</span>")
+                                .contains("title=\"Excluded: optional capability not supported or non-testable prose\">EXCLUDED</span>")
+                                .doesNotContain(">ABORTED</span>")
+                                .doesNotContain("Stack Trace (Aborted):");
+        }
+
+        @Test
         void dockNewsScript_isServedSelfContainedAndSanitizesHrefAndFeedUrls() throws Exception {
                 String dockNewsJs = mockMvc.perform(get("/validator-ui/js/dock-news.js")
                                 .contextPath("/validator-ui"))

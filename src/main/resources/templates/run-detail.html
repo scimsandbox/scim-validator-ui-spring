@@ -1674,7 +1674,7 @@
                     <div style="display: flex; gap: 8px; font-size: 11.5px;">
                         <span class="status-badge status-success" th:text="${scorecard.activeRequirementsCount + ' Executed'}">157 Executed</span>
                         <span class="status-badge status-aborted" th:text="${scorecard.untestedRequirementsCount + ' Untested'}">0 Untested</span>
-                        <span class="status-badge status-error" th:if="${scorecard.excludedRequirementsCount > 0}" th:text="${scorecard.excludedRequirementsCount + ' Excluded'}">2 Excluded</span>
+                        <span class="status-badge" style="background: rgba(100, 116, 139, 0.15); color: #94a3b8; border-color: rgba(100, 116, 139, 0.3);" th:if="${scorecard.excludedRequirementsCount > 0}" th:text="${scorecard.excludedRequirementsCount + ' Excluded / Skipped'}">2 Excluded / Skipped</span>
                     </div>
                 </summary>
                 <div class="matrix-body">
@@ -1726,7 +1726,7 @@
                             <button type="button" class="filter-btn" onclick="filterMatrixByStatus('PARTIAL', this)">Partial</button>
                             <button type="button" class="filter-btn" onclick="filterMatrixByStatus('FAILED', this)">Failed</button>
                             <button type="button" class="filter-btn" onclick="filterMatrixByStatus('UNTESTED', this)">Untested</button>
-                            <button type="button" class="filter-btn" onclick="filterMatrixByStatus('EXCLUDED_CAPABILITY', this)">Excluded</button>
+                            <button type="button" class="filter-btn" onclick="filterMatrixByStatus('EXCLUDED_CAPABILITY', this)">Excluded / Skipped</button>
                         </div>
                     </div>
 
@@ -1785,7 +1785,11 @@
                                           th:title="${req.passedTests + '/' + req.executedTests + ' tests passed'}">PARTIAL</span>
                                     <span th:if="${req.status == 'FAILED'}" class="status-badge status-failed">FAILED</span>
                                     <span th:if="${req.status == 'UNTESTED'}" class="status-badge status-aborted" style="background: rgba(148, 163, 184, 0.15); color: #94a3b8; border-color: rgba(148, 163, 184, 0.3);">UNTESTED</span>
-                                    <span th:if="${req.status == 'EXCLUDED_CAPABILITY'}" class="status-badge" style="background: rgba(100, 116, 139, 0.15); color: #94a3b8; border-color: rgba(100, 116, 139, 0.3);">EXCLUDED</span>
+                                    <span th:if="${req.status == 'EXCLUDED_CAPABILITY' and req.abortedTests > 0}" class="status-badge status-skipped"
+                                          title="Skipped: optional capability or requirement precondition not applicable on this target">SKIPPED</span>
+                                    <span th:if="${req.status == 'EXCLUDED_CAPABILITY' and req.abortedTests == 0}" class="status-badge"
+                                          style="background: rgba(100, 116, 139, 0.15); color: #94a3b8; border-color: rgba(100, 116, 139, 0.3);"
+                                          title="Excluded: optional capability not supported or non-testable prose">EXCLUDED</span>
                                 </td>
                                 <td>
                                     <div th:if="${req.mappedTestIds != null and !#lists.isEmpty(req.mappedTestIds)}" class="test-id-pills">
@@ -1841,7 +1845,10 @@
                                 </div>
                             </td>
                             <td>
-                                <span class="status-badge" th:text="${test.status}" th:classappend="${'status-' + #strings.toLowerCase(test.status)}">SUCCESS</span>
+                                <span class="status-badge"
+                                      th:attr="data-status=${test.status}"
+                                      th:text="${test.status == 'ABORTED' ? 'SKIPPED' : test.status}"
+                                      th:classappend="${'status-' + #strings.toLowerCase(test.status)}">SUCCESS</span>
                             </td>
                             <td><button type="button" class="expand-link" th:attr="data-target=${'details-' + test.id}">Expand</button></td>
                         </tr>
@@ -1853,11 +1860,11 @@
                                 </div>
 
                                 <div th:if="${test.errorMessage != null}" style="margin-bottom: 10px;">
-                                    <strong th:style="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'color: #facc15; font-size: 11px; text-transform: uppercase;' : 'color: #f87171; font-size: 11px; text-transform: uppercase;'}" style="color: #f87171; font-size: 11px; text-transform: uppercase;" th:text="${test.status == 'SKIPPED' ? 'Skipped:' : (test.status == 'ABORTED' ? 'Reason:' : 'Error:')}">Error:</strong>
+                                    <strong th:style="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'color: #facc15; font-size: 11px; text-transform: uppercase;' : 'color: #f87171; font-size: 11px; text-transform: uppercase;'}" style="color: #f87171; font-size: 11px; text-transform: uppercase;" th:text="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'Skipped:' : 'Error:'}">Error:</strong>
                                     <pre th:text="${test.errorMessage}">error</pre>
                                 </div>
                                 <div th:if="${test.stackTrace != null}" style="margin-bottom: 10px;">
-                                    <strong th:style="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'color: #facc15; font-size: 11px; text-transform: uppercase;' : 'color: #f87171; font-size: 11px; text-transform: uppercase;'}" style="color: #f87171; font-size: 11px; text-transform: uppercase;" th:text="${test.status == 'SKIPPED' ? 'Stack Trace (Skipped):' : (test.status == 'ABORTED' ? 'Stack Trace (Aborted):' : 'Stack Trace:')}">Stack Trace:</strong>
+                                    <strong th:style="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'color: #facc15; font-size: 11px; text-transform: uppercase;' : 'color: #f87171; font-size: 11px; text-transform: uppercase;'}" style="color: #f87171; font-size: 11px; text-transform: uppercase;" th:text="${(test.status == 'ABORTED' or test.status == 'SKIPPED') ? 'Stack Trace (Skipped):' : 'Stack Trace:'}">Stack Trace:</strong>
                                     <pre th:text="${test.stackTrace}">stack</pre>
                                 </div>
 

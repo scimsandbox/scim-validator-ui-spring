@@ -775,22 +775,24 @@ class ComplianceScoreServiceTest {
     }
 
     @Test
-    @DisplayName("TASK-61: Capability scoring requires all tests passing and zero aborts for SUPPORTED_COMPLIANT")
+    @DisplayName("TASK-61: Capability scoring requires all applicable tests passing (missing tests stay SUPPORTED_PARTIAL)")
     void testCapabilityRequiresAllTestsPassedAndZeroAborted_ForSupportedCompliant() {
         ValidationRun run = createSampleRun("PASSED");
         var changePasswordTests = changePasswordTests();
 
-        // 1. One pass and one abort -> SUPPORTED_PARTIAL
-        List<ValidationTestResult> mixedResults = changePasswordResults(changePasswordTests, "SUCCESS", "ABORTED");
-        ComplianceScorecardView mixedCard = scoreService.computeScorecard(run, mixedResults, Collections.emptyList());
+        // 1. Only the first test executed & passed while the remaining capability tests are missing -> SUPPORTED_PARTIAL
+        List<ValidationTestResult> partialResults = List.of(
+                createTestResult(changePasswordTests.get(0).testId(), changePasswordTests.get(0).displayName(), "SUCCESS")
+        );
+        ComplianceScorecardView mixedCard = scoreService.computeScorecard(run, partialResults, Collections.emptyList());
         CapabilityStatus cpMixed = mixedCard.capabilities().stream()
                 .filter(c -> "changePassword".equals(c.capability())).findFirst().orElseThrow();
         assertThat(cpMixed.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_PARTIAL);
-        // the pass rate is relative to every mapped test of the capability, not only the executed two
+        // the pass rate is relative to every mapped test of the capability, not only the executed subset
         assertThat(cpMixed.passRate()).isCloseTo(100.0 / changePasswordTests.size(), org.assertj.core.data.Offset.offset(0.01));
         assertThat(cpMixed.isSupported()).isTrue();
 
-        // 2. Both pass -> SUPPORTED_COMPLIANT
+        // 2. All tests pass -> SUPPORTED_COMPLIANT
         List<ValidationTestResult> allPassResults = changePasswordResults(changePasswordTests, "SUCCESS", "SUCCESS");
         ComplianceScorecardView compliantCard = scoreService.computeScorecard(run, allPassResults, Collections.emptyList());
         CapabilityStatus cpCompliant = compliantCard.capabilities().stream()
@@ -1248,6 +1250,279 @@ class ComplianceScoreServiceTest {
         assertThat(scorecard.coreScore()).isEqualTo(100);
         assertThat(scorecard.excludedRequirementsCount()).isEqualTo(1);
         assertThat(scorecard.untestedRequirementsCount()).isZero();
+
+        CapabilityStatus patchStatus = scorecard.capabilities().stream()
+                .filter(c -> "patch".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(patchStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_COMPLIANT);
+        assertThat(patchStatus.passRate()).isEqualTo(100.0);
+        assertThat(patchStatus.totalTests()).isEqualTo(1);
+        assertThat(patchStatus.passedTests()).isEqualTo(1);
+        assertThat(patchStatus.abortedTests()).isZero();
+        assertThat(scorecard.compliantCapabilitiesCount()).isEqualTo(1);
+        assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Active capability with optional-disposition or direct-ID fallback aborted tests is SUPPORTED_COMPLIANT (100%)")
+    void testActiveCapability_OptionalDispositionAbort_IsSupportedCompliant() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement patchPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH basic", "", "patch", "optional");
+        SpecRequirement patchOptAbort = new SpecRequirement(
+                "RFC7644-3.5.2-opt", "7644", "3.5.2", "", "MUST", "PATCH optional immutable", "", "patch", "optional");
+        SpecRequirement patchFallbackOpt = new SpecRequirement(
+                "RFC7644-3.5.2-fallback", "7644", "3.5.2", "", "MUST", "PATCH fallback optional", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(patchPass.id(), patchPass);
+        reqMap.put(patchOptAbort.id(), patchOptAbort);
+        reqMap.put(patchFallbackOpt.id(), patchFallbackOpt);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PATCH_PASS"));
+        when(mockCatalog.getTestsForRequirement(patchOptAbort.id())).thenReturn(List.of("T_PATCH_OPT"));
+        when(mockCatalog.getTestsForRequirement(patchFallbackOpt.id())).thenReturn(List.of(patchFallbackOpt.id()));
+
+        when(mockCatalog.getTestMapping("T_PATCH_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "Spec", 1, List.of("patch"), List.of(patchPass.id()))));
+        when(mockCatalog.getTestMapping("T_PATCH_OPT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PATCH_OPT", "T_PATCH_OPT: Patch optional", "Spec", 2, List.of("patch"), List.of(patchOptAbort.id()))));
+        // Empty specRefs triggers fallback to catalog.get(tid)
+        when(mockCatalog.getTestMapping(patchFallbackOpt.id())).thenReturn(Optional.of(new TestSpecMapping(
+                patchFallbackOpt.id(), patchFallbackOpt.id() + ": Fallback", "Spec", 3, List.of("patch"), List.of())));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_PATCH_PASS", "T_PATCH_OPT", patchFallbackOpt.id()));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PASSED"), List.of(
+                createTestResult("T_PATCH_PASS", "T_PATCH_PASS: Patch basic", "SUCCESS"),
+                createTestResult("T_PATCH_OPT", "T_PATCH_OPT: Patch optional", "ABORTED"),
+                createTestResult(patchFallbackOpt.id(), patchFallbackOpt.id() + ": Fallback", "SKIPPED")
+        ), Collections.emptyList());
+
+        CapabilityStatus patchStatus = scorecard.capabilities().stream()
+                .filter(c -> "patch".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(patchStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_COMPLIANT);
+        assertThat(patchStatus.passRate()).isEqualTo(100.0);
+        assertThat(patchStatus.totalTests()).isEqualTo(1);
+        assertThat(patchStatus.executedTests()).isEqualTo(1);
+        assertThat(patchStatus.passedTests()).isEqualTo(1);
+        assertThat(patchStatus.failedTests()).isZero();
+        assertThat(patchStatus.abortedTests()).isZero();
+        assertThat(scorecard.compliantCapabilitiesCount()).isEqualTo(1);
+        assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Active capability with MAY-level aborted tests is SUPPORTED_COMPLIANT (100%)")
+    void testActiveCapability_MayLevelAbort_IsSupportedCompliant() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement filterMust = new SpecRequirement(
+                "RFC7644-3.4.2.2-must", "7644", "3.4.2.2", "", "MUST", "Filter mandatory", "", "filter", "tested");
+        SpecRequirement filterMay1 = new SpecRequirement(
+                "RFC7644-3.4.2.2-may1", "7644", "3.4.2.2", "", "MAY", "Filter MAY 1", "", "filter", "tested");
+        SpecRequirement filterMay2 = new SpecRequirement(
+                "RFC7644-3.4.2.2-may2", "7644", "3.4.2.2", "", "OPTIONAL", "Filter OPTIONAL 2", "", "filter", "tested");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(filterMust.id(), filterMust);
+        reqMap.put(filterMay1.id(), filterMay1);
+        reqMap.put(filterMay2.id(), filterMay2);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(filterMust.id())).thenReturn(List.of("T_FLT_MUST"));
+        when(mockCatalog.getTestsForRequirement(filterMay1.id())).thenReturn(List.of("T_FLT_MAY"));
+        when(mockCatalog.getTestsForRequirement(filterMay2.id())).thenReturn(List.of("T_FLT_MAY"));
+
+        when(mockCatalog.getTestMapping("T_FLT_MUST")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_FLT_MUST", "T_FLT_MUST: Must", "Spec", 1, List.of("filter"), List.of(filterMust.id()))));
+        when(mockCatalog.getTestMapping("T_FLT_MAY")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_FLT_MAY", "T_FLT_MAY: May multi-ref", "Spec", 2, List.of("filter"), List.of(filterMay1.id(), filterMay2.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("filter".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_FLT_MUST", "T_FLT_MAY"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PASSED"), List.of(
+                createTestResult("T_FLT_MUST", "T_FLT_MUST: Must", "SUCCESS"),
+                createTestResult("T_FLT_MAY", "T_FLT_MAY: May multi-ref", "ABORTED")
+        ), Collections.emptyList());
+
+        CapabilityStatus filterStatus = scorecard.capabilities().stream()
+                .filter(c -> "filter".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(filterStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_COMPLIANT);
+        assertThat(filterStatus.passRate()).isEqualTo(100.0);
+        assertThat(filterStatus.totalTests()).isEqualTo(1);
+        assertThat(filterStatus.executedTests()).isEqualTo(1);
+        assertThat(filterStatus.passedTests()).isEqualTo(1);
+        assertThat(filterStatus.abortedTests()).isZero();
+        assertThat(scorecard.compliantCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Active capability with mandatory (MUST+tested), mixed-ref, or unmapped aborted tests remains SUPPORTED_PARTIAL")
+    void testActiveCapability_MandatoryTestedAbort_RemainsSupportedPartial() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement patchPass = new SpecRequirement(
+                "RFC7644-3.5.2-pass", "7644", "3.5.2", "", "MUST", "PATCH pass", "", "patch", "tested");
+        SpecRequirement patchMandatory = new SpecRequirement(
+                "RFC7644-3.5.2-mandatory", "7644", "3.5.2", "", "MUST", "PATCH mandatory", "", "patch", "tested");
+        SpecRequirement patchOptional = new SpecRequirement(
+                "RFC7644-3.5.2-opt", "7644", "3.5.2", "", "MUST", "PATCH optional", "", "patch", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(patchPass.id(), patchPass);
+        reqMap.put(patchMandatory.id(), patchMandatory);
+        reqMap.put(patchOptional.id(), patchOptional);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(patchPass.id())).thenReturn(List.of("T_PASS"));
+        when(mockCatalog.getTestsForRequirement(patchMandatory.id())).thenReturn(List.of("T_MAND_ABORT", "T_MIXED_ABORT"));
+        when(mockCatalog.getTestsForRequirement(patchOptional.id())).thenReturn(List.of("T_MIXED_ABORT"));
+
+        when(mockCatalog.getTestMapping("T_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_PASS", "T_PASS: Pass", "Spec", 1, List.of("patch"), List.of(patchPass.id()))));
+        when(mockCatalog.getTestMapping("T_MAND_ABORT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_MAND_ABORT", "T_MAND_ABORT: Mandatory abort", "Spec", 2, List.of("patch"), List.of(patchMandatory.id()))));
+        when(mockCatalog.getTestMapping("T_MIXED_ABORT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_MIXED_ABORT", "T_MIXED_ABORT: Mixed optional + mandatory", "Spec", 3, List.of("patch"),
+                List.of(patchOptional.id(), patchMandatory.id()))));
+        when(mockCatalog.getTestMapping("T_UNMAPPED_ABORT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_UNMAPPED_ABORT", "T_UNMAPPED_ABORT: Unmapped ref", "Spec", 4, List.of("patch"), List.of("NON-EXISTENT-REQ"))));
+        when(mockCatalog.getTestMapping("T_OPT_PLUS_UNKNOWN_ABORT")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_OPT_PLUS_UNKNOWN_ABORT", "T_OPT_PLUS_UNKNOWN_ABORT: Optional plus unknown ref", "Spec", 5, List.of("patch"),
+                List.of(patchOptional.id(), "NON-EXISTENT-REQ"))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("patch".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap))
+                        .thenReturn(List.of("T_PASS", "T_MAND_ABORT", "T_MIXED_ABORT", "T_UNMAPPED_ABORT", "T_OPT_PLUS_UNKNOWN_ABORT"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PARTIAL"), List.of(
+                createTestResult("T_PASS", "T_PASS: Pass", "SUCCESS"),
+                createTestResult("T_MAND_ABORT", "T_MAND_ABORT: Mandatory abort", "ABORTED"),
+                createTestResult("T_MIXED_ABORT", "T_MIXED_ABORT: Mixed optional + mandatory", "ABORTED"),
+                createTestResult("T_UNMAPPED_ABORT", "T_UNMAPPED_ABORT: Unmapped ref", "ABORTED"),
+                createTestResult("T_OPT_PLUS_UNKNOWN_ABORT", "T_OPT_PLUS_UNKNOWN_ABORT: Optional plus unknown ref", "ABORTED")
+        ), Collections.emptyList());
+
+        CapabilityStatus patchStatus = scorecard.capabilities().stream()
+                .filter(c -> "patch".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(patchStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_PARTIAL);
+        assertThat(patchStatus.isSupported()).isTrue();
+        assertThat(patchStatus.totalTests()).isEqualTo(5);
+        assertThat(patchStatus.executedTests()).isEqualTo(1);
+        assertThat(patchStatus.passedTests()).isEqualTo(1);
+        assertThat(patchStatus.abortedTests()).isEqualTo(4);
+        assertThat(patchStatus.passRate()).isEqualTo(20.0);
+        assertThat(scorecard.compliantCapabilitiesCount()).isZero();
+        assertThat(scorecard.supportedCapabilitiesCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Unsupported capability (executed == 0, all aborted including optional) preserves full totalTests and abortedTests")
+    void testUnsupportedCapability_AllAbortedIncludingOptional_PreservesFullCounts() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement filterOpt1 = new SpecRequirement(
+                "RFC7644-3.4.2.2-opt1", "7644", "3.4.2.2", "", "MUST", "Filter opt 1", "", "filter", "optional");
+        SpecRequirement filterMay = new SpecRequirement(
+                "RFC7644-3.4.2.2-may", "7644", "3.4.2.2", "", "MAY", "Filter MAY", "", "filter", "optional");
+
+        Map<String, SpecRequirement> reqMap = new LinkedHashMap<>();
+        reqMap.put(filterOpt1.id(), filterOpt1);
+        reqMap.put(filterMay.id(), filterMay);
+        when(mockCatalog.getRequirements()).thenReturn(reqMap);
+        reqMap.forEach((id, r) -> when(mockCatalog.getRequirement(id)).thenReturn(Optional.of(r)));
+
+        when(mockCatalog.getTestsForRequirement(filterOpt1.id())).thenReturn(List.of("T_FLT_1"));
+        when(mockCatalog.getTestsForRequirement(filterMay.id())).thenReturn(List.of("T_FLT_2"));
+        when(mockCatalog.getTestMapping("T_FLT_1")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_FLT_1", "T_FLT_1: Filter 1", "Spec", 1, List.of("filter"), List.of(filterOpt1.id()))));
+        when(mockCatalog.getTestMapping("T_FLT_2")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_FLT_2", "T_FLT_2: Filter 2", "Spec", 2, List.of("filter"), List.of(filterMay.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("filter".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_FLT_1", "T_FLT_2"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PASSED"), List.of(
+                createTestResult("T_FLT_1", "T_FLT_1: Filter 1", "ABORTED"),
+                createTestResult("T_FLT_2", "T_FLT_2: Filter 2", "ABORTED")
+        ), Collections.emptyList());
+
+        CapabilityStatus filterStatus = scorecard.capabilities().stream()
+                .filter(c -> "filter".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(filterStatus.status()).isEqualTo(CapabilitySupportLevel.UNSUPPORTED);
+        assertThat(filterStatus.isSupported()).isFalse();
+        assertThat(filterStatus.totalTests()).isEqualTo(2);
+        assertThat(filterStatus.executedTests()).isZero();
+        assertThat(filterStatus.passedTests()).isZero();
+        assertThat(filterStatus.failedTests()).isZero();
+        assertThat(filterStatus.abortedTests()).isEqualTo(2);
+        assertThat(filterStatus.passRate()).isZero();
+        assertThat(scorecard.compliantCapabilitiesCount()).isZero();
+        assertThat(scorecard.supportedCapabilitiesCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("Active capability safely ignores null and unrecognized test statuses while staying SUPPORTED_PARTIAL")
+    void testActiveCapability_NullAndUnknownTestStatuses_SafelyIgnored() {
+        SpecCatalogService mockCatalog = mock(SpecCatalogService.class);
+        SpecRequirement sortPass = new SpecRequirement(
+                "RFC7644-3.4.2.3-pass", "7644", "3.4.2.3", "", "MUST", "Sort pass", "", "sort", "tested");
+        when(mockCatalog.getRequirements()).thenReturn(Map.of(sortPass.id(), sortPass));
+        when(mockCatalog.getRequirement(sortPass.id())).thenReturn(Optional.of(sortPass));
+        when(mockCatalog.getTestsForRequirement(sortPass.id())).thenReturn(List.of("T_SORT_PASS"));
+        when(mockCatalog.getTestMapping("T_SORT_PASS")).thenReturn(Optional.of(new TestSpecMapping(
+                "T_SORT_PASS", "T_SORT_PASS: Pass", "Spec", 1, List.of("sort"), List.of(sortPass.id()))));
+
+        for (String cap : ComplianceScoreService.OPTIONAL_CAPABILITIES) {
+            if ("sort".equals(cap)) {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(List.of("T_SORT_PASS", "T_SORT_NULL", "T_SORT_UNKNOWN"));
+            } else {
+                when(mockCatalog.getTestsForCapability(cap)).thenReturn(Collections.emptyList());
+            }
+        }
+
+        ComplianceScoreService customService = new ComplianceScoreService(mockCatalog);
+        ComplianceScorecardView scorecard = customService.computeScorecard(createSampleRun("PARTIAL"), List.of(
+                createTestResult("T_SORT_PASS", "T_SORT_PASS: Pass", "SUCCESS"),
+                createTestResult("T_SORT_NULL", "T_SORT_NULL: Null status", null),
+                createTestResult("T_SORT_UNKNOWN", "T_SORT_UNKNOWN: Unknown status", "PENDING")
+        ), Collections.emptyList());
+
+        CapabilityStatus sortStatus = scorecard.capabilities().stream()
+                .filter(c -> "sort".equals(c.capability())).findFirst().orElseThrow();
+        assertThat(sortStatus.status()).isEqualTo(CapabilitySupportLevel.SUPPORTED_PARTIAL);
+        assertThat(sortStatus.totalTests()).isEqualTo(3);
+        assertThat(sortStatus.executedTests()).isEqualTo(1);
+        assertThat(sortStatus.passedTests()).isEqualTo(1);
+        assertThat(sortStatus.failedTests()).isZero();
+        assertThat(sortStatus.abortedTests()).isZero();
     }
 
     @Test
