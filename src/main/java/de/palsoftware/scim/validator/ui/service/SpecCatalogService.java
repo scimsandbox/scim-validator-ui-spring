@@ -229,7 +229,8 @@ public class SpecCatalogService {
 
         for (String className : resolveSpecClassNames()) {
             try {
-                // CRITICAL: initialize = false prevents triggering ScimBaseSpec.<clinit>()
+                // Keep initialize = false as defensive best practice to avoid running spec <clinit>()
+                // during catalog reflection (scim-validator >= 0.1.5 also initializes ScimBaseSpec lazily).
                 Class<?> clazz = Class.forName(className, false, cl);
                 RequiresCapability classCap = clazz.getAnnotation(RequiresCapability.class);
                 String classCapValue = (classCap != null && !classCap.value().isBlank()) ? classCap.value().trim() : null;
