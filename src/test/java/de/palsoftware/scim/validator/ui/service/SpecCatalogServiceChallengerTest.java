@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.*;
 
 /**
  * Empirical Adversarial Challenger Test Suite for Milestone 2:
- * 1. SpecCatalogService reflection stability and classloading safety (verifying initialize=false prevents ScimBaseSpec crash).
+ * 1. SpecCatalogService reflection stability and classloading safety (verifying both initialize=false introspection and lazy ScimBaseSpec initialization on initialize=true).
  * 2. Catalog completeness invariants (550 requirements across 4 RFCs, normative levels & weights).
  * 3. Capability extraction and scoring (aborted capability tests must not penalize the core score).
  * 4. Safe handling of vintage runs without HTTP exchanges (zero NPEs).
@@ -106,23 +106,32 @@ public class SpecCatalogServiceChallengerTest {
         }
 
         @Test
-        @DisplayName("INVARIANT: Class.forName with initialize=true triggers ScimBaseSpec.<clinit>() crash when unconfigured")
-        void testInitializeTrue_TriggersScimBaseSpecCrash() {
+        @DisplayName("INVARIANT: Class.forName with initialize=true loads safely without eager ScimBaseSpec bootstrap when unconfigured")
+        void testInitializeTrue_LoadsSafelyWithoutEagerBootstrap() {
             IsolatedSpecClassLoader isolatedCl = new IsolatedSpecClassLoader(getClass().getClassLoader());
             String specClassName = anySpecClassName();
 
-            // With initialize = true, JVM executes <clinit> which runs ScimBaseSpec.refreshConfiguration()
-            // When SCIM_BASE_URL is unconfigured, refreshConfiguration() throws IllegalStateException
-            assertThatThrownBy(() -> Class.forName(specClassName, true, isolatedCl))
-                    .isInstanceOf(Throwable.class)
-                    .satisfies(t -> {
-                        boolean isInitError = t instanceof ExceptionInInitializerError;
-                        boolean hasIllegalState = t.getCause() instanceof IllegalStateException ||
-                                (t.getMessage() != null && t.getMessage().contains("SCIM"));
-                        assertThat(isInitError || hasIllegalState)
-                                .as("Expected initialization failure from ScimBaseSpec.<clinit>")
-                                .isTrue();
-                    });
+            // Since scim-validator 0.1.5, ScimBaseSpec initializes configuration lazily rather than
+            // inside <clinit>, so initializing a spec class in an unconfigured environment succeeds cleanly.
+            assertThatCode(() -> {
+                Class<?> clazz = Class.forName(specClassName, true, isolatedCl);
+                assertThat(clazz).isNotNull();
+                assertThat(clazz.getName()).isEqualTo(specClassName);
+
+                Method[] methods = clazz.getDeclaredMethods();
+                assertThat(methods).isNotEmpty();
+
+                boolean foundFeatureMetadata = false;
+                for (Method m : methods) {
+                    if (m.isAnnotationPresent(org.spockframework.runtime.model.FeatureMetadata.class)) {
+                        foundFeatureMetadata = true;
+                        org.spockframework.runtime.model.FeatureMetadata feature =
+                                m.getAnnotation(org.spockframework.runtime.model.FeatureMetadata.class);
+                        assertThat(feature.name()).isNotBlank();
+                    }
+                }
+                assertThat(foundFeatureMetadata).isTrue();
+            }).doesNotThrowAnyException();
         }
 
         @Test
