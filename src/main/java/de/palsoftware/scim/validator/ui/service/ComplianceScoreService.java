@@ -118,7 +118,7 @@ public class ComplianceScoreService {
         }
 
         // 2. Evaluate the 10 Optional Capabilities
-        Map<String, CapabilityStatus> capabilityStatusMap = evaluateCapabilities(resultsByTestId);
+        Map<String, CapabilityStatus> capabilityStatusMap = evaluateCapabilities(resultsByTestId, catalog);
 
         // Set of capabilities that were EXECUTED (at least 1 test SUCCESS or FAILED, not ABORTED)
         Set<String> activeCapabilities = new HashSet<>();
@@ -213,8 +213,7 @@ public class ComplianceScoreService {
             }
 
             boolean isNaDisposition = "na".equalsIgnoreCase(req.disposition());
-            boolean isOptionalDisposition = "optional".equalsIgnoreCase(req.disposition());
-            boolean isOptionalReq = isOptionalDisposition || req.isMayOrOptional();
+            boolean isOptionalReq = isOptionalRequirement(req);
             boolean capExecuted = isCore ? hasAnyCoreExecuted : activeCapabilities.contains(cap);
             // Any disposition: "optional" (or MAY/OPTIONAL-level) requirement that cleanly aborts
             // during an active capability run (core or optional capability) is excluded from the
@@ -444,7 +443,7 @@ public class ComplianceScoreService {
                         .map(spec -> "na".equalsIgnoreCase(spec.disposition()))
                         .orElse(false);
                 boolean isOptionalDisposition = specCatalogService.getRequirement(r.id())
-                        .map(spec -> "optional".equalsIgnoreCase(spec.disposition()) || spec.isMayOrOptional())
+                        .map(ComplianceScoreService::isOptionalRequirement)
                         .orElse(false);
                 boolean isAbortedOptional = r.executedTests() == 0 && r.abortedTests() > 0 && isOptionalDisposition;
                 if (isCore && !isNaDisposition && !isAbortedOptional && r.totalTests() > 0 && !"EXCLUDED_CAPABILITY".equals(r.status())) {
@@ -465,54 +464,103 @@ public class ComplianceScoreService {
         return scorecard.activeRequirementsCount() > 0 || scorecard.catalogRequirementsTotal() == 0;
     }
 
+    private static boolean isOptionalRequirement(SpecRequirement req) {
+        return req != null && ("optional".equalsIgnoreCase(req.disposition()) || req.isMayOrOptional());
+    }
+
+    private boolean isOptionalCapabilityTest(String tid, Map<String, SpecRequirement> catalog) {
+        return specCatalogService.getTestMapping(tid)
+                .map(TestSpecMapping::specRefs)
+                .filter(refs -> !refs.isEmpty())
+                .map(refs -> refs.stream().allMatch(refId -> isOptionalRequirement(catalog.get(refId))))
+                .orElse(false);
+    }
+
     private Map<String, CapabilityStatus> evaluateCapabilities(
-            Map<String, ValidationTestResult> resultsByTestId) {
-
+            Map<String, ValidationTestResult> resultsByTestId,
+            Map<String, SpecRequirement> catalog) {
         Map<String, CapabilityStatus> result = new LinkedHashMap<>();
-
         for (String cap : OPTIONAL_CAPABILITIES) {
-            List<String> capTestIds = specCatalogService.getTestsForCapability(cap);
-            int total = capTestIds.size();
-            int passed = 0;
-            int failed = 0;
-            int aborted = 0;
+            result.put(cap, evaluateCapability(cap, resultsByTestId, catalog));
+        }
+        return result;
+    }
 
-            for (String tid : capTestIds) {
-                ValidationTestResult tr = resultsByTestId.get(tid);
-                if (tr != null) {
-                    String status = tr.getStatus() != null ? tr.getStatus().toUpperCase() : "UNKNOWN";
-                    switch (status) {
-                        case "SUCCESS" -> passed++;
-                        case "FAILED" -> failed++;
-                        case "ABORTED", "SKIPPED" -> aborted++;
+    /**
+     * Evaluates a single optional capability against the recorded test results.
+     *
+     * <p>When the capability is active ({@code executed > 0}), optional-subfeature aborts are
+     * excluded from the effective denominator ({@code totalTests} / {@code abortedTests}),
+     * aligning capability scoring with {@link #computeScorecard}'s requirement-level
+     * {@link #isOptionalRequirement(SpecRequirement)} rule. Because all non-{@code na}
+     * optional-capability requirements in the shipped catalog currently carry
+     * {@code disposition: "optional"}, any {@code ABORTED}/{@code SKIPPED} test in an active
+     * capability is excluded and only {@code FAILED} or missing/unexecuted tests keep an active
+     * capability {@link CapabilitySupportLevel#SUPPORTED_PARTIAL}; {@link CapabilitySupportLevel#UNSUPPORTED}
+     * capabilities keep their raw catalog {@code totalTests} and {@code abortedTests} counts.</p>
+     */
+    private CapabilityStatus evaluateCapability(
+            String cap,
+            Map<String, ValidationTestResult> resultsByTestId,
+            Map<String, SpecRequirement> catalog) {
+        List<String> capTestIds = specCatalogService.getTestsForCapability(cap);
+        int total = capTestIds.size();
+        int passed = 0;
+        int failed = 0;
+        int aborted = 0;
+        int optionalAborted = 0;
+
+        for (String tid : capTestIds) {
+            ValidationTestResult tr = resultsByTestId.get(tid);
+            if (tr == null || tr.getStatus() == null) {
+                continue;
+            }
+            switch (tr.getStatus().toUpperCase(Locale.ROOT)) {
+                case "SUCCESS" -> passed++;
+                case "FAILED" -> failed++;
+                case "ABORTED", "SKIPPED" -> {
+                    aborted++;
+                    if (isOptionalCapabilityTest(tid, catalog)) {
+                        optionalAborted++;
                     }
                 }
+                default -> {
+                    // Ignore unrecognized test result statuses
+                }
             }
-
-            int executed = passed + failed;
-            CapabilitySupportLevel lvl;
-            if (executed == 0) {
-                lvl = CapabilitySupportLevel.UNSUPPORTED;
-            } else if (failed == 0 && aborted == 0 && passed == total) {
-                lvl = CapabilitySupportLevel.SUPPORTED_COMPLIANT;
-            } else {
-                lvl = CapabilitySupportLevel.SUPPORTED_PARTIAL;
-            }
-
-            result.put(cap, CapabilityStatus.of(
-                    cap,
-                    CAPABILITY_TITLES.get(cap),
-                    CAPABILITY_SECTIONS.get(cap),
-                    lvl,
-                    total,
-                    executed,
-                    passed,
-                    failed,
-                    aborted
-            ));
         }
 
-        return result;
+        int executed = passed + failed;
+        if (executed == 0) {
+            return buildCapabilityStatus(cap, CapabilitySupportLevel.UNSUPPORTED, total, 0, 0, 0, aborted);
+        }
+        int effectiveTotal = total - optionalAborted;
+        int effectiveAborted = aborted - optionalAborted;
+        CapabilitySupportLevel lvl = (failed == 0 && effectiveAborted == 0 && passed == effectiveTotal)
+                ? CapabilitySupportLevel.SUPPORTED_COMPLIANT
+                : CapabilitySupportLevel.SUPPORTED_PARTIAL;
+        return buildCapabilityStatus(cap, lvl, effectiveTotal, executed, passed, failed, effectiveAborted);
+    }
+
+    private static CapabilityStatus buildCapabilityStatus(
+            String cap,
+            CapabilitySupportLevel level,
+            int totalTests,
+            int executedTests,
+            int passedTests,
+            int failedTests,
+            int abortedTests) {
+        return CapabilityStatus.of(
+                cap,
+                CAPABILITY_TITLES.get(cap),
+                CAPABILITY_SECTIONS.get(cap),
+                level,
+                totalTests,
+                executedTests,
+                passedTests,
+                failedTests,
+                abortedTests
+        );
     }
 
     private Map<String, RfcSectionSummary> computeRfcSummaries(List<RequirementTraceResult> traceResults) {
