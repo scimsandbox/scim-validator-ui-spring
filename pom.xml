@@ -39,7 +39,7 @@
         <tomcat.version>11.0.29</tomcat.version>
         <postgresql.version>42.7.15</postgresql.version>
         <commons-codec.version>1.23.0</commons-codec.version>
-        <groovy.version>4.0.31</groovy.version>
+        <groovy.version>6.0.1</groovy.version>
         <spock.version>2.5-groovy-4.0</spock.version>
         <rest-assured.version>6.3.0</rest-assured.version>
         <datafaker.version>2.7.0</datafaker.version>
