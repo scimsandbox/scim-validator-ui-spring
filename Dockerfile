@@ -13,7 +13,7 @@ RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml \
 	--mount=type=secret,id=maven_security,target=/root/.m2/settings-security.xml \
 	mvn -B -ntp -DskipTests package
 
-FROM dhi.io/eclipse-temurin:25-debian13
+FROM dhi.io/eclipse-temurin:27-debian13
 WORKDIR /app
 COPY --from=build /workspace/target/*.jar app.jar
 USER nonroot
